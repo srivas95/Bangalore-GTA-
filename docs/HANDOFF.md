@@ -62,6 +62,7 @@ settings) selects the phone detail level.
 | `src/entities/vehicleModels.js`, `carBodies.js`, `liveries.js` | Vehicle types (`VEHICLE_TYPES`), builders, real Indian car models (`CAR_MODELS`, `TYPE_MODELS`), liveries |
 | `src/entities/packVehicles.js` | The traffic-cars pack (`public/models/traffic-cars.glb`, built by `tools/models/prepare_traffic_cars.py`): `PACK_TYPES` maps each pack vehicle to a game type, `PACK_SHARE` how often a type uses the pack; each vehicle is baked at load into one skinned mesh (wheel bones) with one atlas material |
 | `src/world/trees.js` | The Blender trees (`public/models/trees.glb`, built by `tools/models/build_trees.py`): species choice per placement, static far instancing per chunk, dynamic near instancing |
+| `src/world/kit.js` | The building kit (`public/models/building-kit.glb`, `tools/models/build_kit.py`): `KitStore` of every building, `generate` (pieces from the facade layout), `KitField` (instanced, nearest buildings) |
 | `src/world/props.js` | Poly Haven street props (`public/models/street-props.glb`, `tools/models/prepare_polyhaven.py`); `city.js` `streetProps()` lays them out, one instanced mesh per kind holds the nearest |
 | `src/entities/traffic.js` | **AI traffic** (kinematic lane-following, junction reservation, contacts and crashes) |
 | `src/entities/player.js`, `pedestrians.js`, `human.js`, `gangs.js` | Player, street life, people, rowdies |
@@ -188,6 +189,23 @@ settings) selects the phone detail level.
    countryside and a view over the city, with stats. Lite, old vs new: Cubbon 425 vs 479 draws,
    0.46 vs 0.44 M triangles; avenue 358 vs 400, 0.53 vs 0.48 M; over the city 598 vs 637, 0.61 vs
    0.52 M; render times within noise. Previews: `docs/trees.png`, `docs/trees-ingame.png`.
+   **Building kit (done):** `tools/models/build_kit.py` models 13 low-poly facade pieces (chajja
+   sunshade, sill, two box window grilles, split AC unit on brackets, balcony slab and its MS
+   railing, tarpaulin and corrugated-tin shop awnings, glass-tower mullion fin, drain pipe, DTH dish,
+   heritage cornice) and one 1024x512 atlas, embedded in `public/models/building-kit.glb`. The
+   atlas's grilles, railing, AC front and side, tin and tarpaulin are Cycles renders of high-poly
+   models (bars, rings, the AC's fan grille and louvres, a corrugated sheet, a wrinkled sheet); the
+   rest is painted. Tintable parts are near-white and coloured per instance. `src/world/kit.js`:
+   `city.js` `building()` records every building in a `KitStore` (14 floats each; the city has
+   ~136k buildings); `KitField` (made in `main.js` after `loadKit`) keeps one instanced mesh per
+   piece for the buildings within 140 m (70 m on lite, none on min), refilled every 6 m of camera
+   movement. The pieces for a building come from where its facade texture paints the windows
+   (`generate`: bays = round(2w/7) per front, 3.2 m floors, glass columns = 2 round(w/4), shop
+   fronts = round(w/4)) and a hash of its position. Front faces only, except fins on all four
+   faces of glass towers; dishes all face roughly south. `?kit=0` turns it off.
+   `tools/headless/kit-shots.mjs`: full detail, old vs new: plaster street 539 vs 550 draws, 0.86
+   vs 0.92 M triangles (~5,700 pieces); apartments 504 vs 513, 0.78 vs 0.84 M; lite +3-12 draws and
+   +11-38 k triangles. Render times within noise. Previews: `docs/kit.png`, `docs/kit-ingame.png`.
 
 ## 7. Testing (headless)
 
@@ -214,6 +232,7 @@ The game is tested in headless Chromium with software WebGL (SwiftShader), drive
 | `views.mjs` | Screenshots from fixed lat/lon camera positions (`VIEWS=kbs_aerial,cubbon_aerial,...`) |
 | `landmark-shots.mjs`, `vehicle-shots.mjs` | Close-ups of every landmark / every car model and type |
 | `tree-shots.mjs` | Trees in parks, on an avenue, by a lake, in the countryside, over the city; draws, triangles, render ms (`TREES=0` for the old trees, `DETAIL=full`, `ONLY=cubbon,avenue`) |
+| `kit-shots.mjs` | Facades of each style and a street with the building kit; draws, triangles, render ms, pieces drawn (`KIT=0` without it) |
 | `people-shots.mjs` | Crowd shots, a close row of pedestrians, the player; draws, triangles, render ms (`PEOPLE=0` for the old people) |
 | `load-probe.mjs`, `load-cpu-profile.mjs` | Load time, heap, geometry counts; CPU profile of the load |
 
@@ -255,7 +274,10 @@ lock, 0–100 km/h 5.3 s, 26.7 m from 100 km/h.
 9. People come from `public/models/people.glb` and trees from `public/models/trees.glb` (history
    item 7); each falls back to the old procedural models if its file fails to load. The trees add
    ~40-60 draw calls (one static mesh per species per chunk); a shared far-away mesh for the
-   broadleaf species, tinted per instance, would bring that back down.
+   broadleaf species, tinted per instance, would bring that back down. The building kit
+   (`public/models/building-kit.glb`) is skipped if it fails to load. It dresses front faces
+   only. No `heritage` buildings come out of `building()` in the current map (only `buildGov` asks
+   for them), so the kit's cornices only show if that changes.
 
 ## 9. Prompt to start a new session
 

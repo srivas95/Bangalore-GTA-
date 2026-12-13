@@ -14,6 +14,7 @@ import { CURB_H, SHOP_SIGNS, FUEL_BRANDS } from '../config.js';
 import { DETAIL, textScale } from './detail.js';
 import { withAO } from './ao.js';
 import { treesLoaded, buildTrees } from './trees.js';
+import { KitStore } from './kit.js';
 import { facadeSurface, windowSurface, shopSurface, groundSurface } from './surface.js';
 
 const rng = T.mulberry32(20240607);
@@ -119,6 +120,7 @@ export function buildCity(scene, layout, colliders, renderer) {
     const [x, z] = W(sg.x, sg.z);
     signs.push({ ...sg, x, z, rotY: FACE_ROT[sg.face] + (B.xf ? B.xf.ang : 0) });
   };
+  const kit = new KitStore(); // buildings, for kit.js
   const treeAt = (x, z, s, t, extra) => { const [wx, wz] = W(x, z); trees.push({ x: wx, z: wz, s, t, ...extra }); };
 
   // ---------- Ground: soil everywhere, with holes where roads dip into underpasses ----------
@@ -370,6 +372,8 @@ export function buildCity(scene, layout, colliders, renderer) {
       }
     }
     col().add(lot.minX, lot.maxX, lot.minZ, lot.maxZ, top + 1, 'building');
+    // For the 3D facade pieces added near the camera (kit.js).
+    kit.push(B.xf, lot, y, floors, style, tint, shop, CURB_H, top);
     return top;
   }
 
@@ -952,7 +956,7 @@ export function buildCity(scene, layout, colliders, renderer) {
   };
   sharedUniforms.uWet.value = 0;
   freezeStatic(group);
-  return { group, pois, update, setLighting, materials: mats, lampPositions: lamps, rail: infra.rail, trees, lampHeads, props };
+  return { group, pois, update, setLighting, materials: mats, lampPositions: lamps, rail: infra.rail, trees, lampHeads, props, kit };
 }
 
 function rectPoly(r) {
