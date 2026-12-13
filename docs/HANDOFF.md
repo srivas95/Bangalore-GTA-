@@ -150,6 +150,19 @@ settings) selects the phone detail level.
    - Story: Acts II and III (10 missions). Act III is played as Vinay.
    - Live weather from Open-Meteo.
 
+7. **Character models in Blender (in progress, branch `claude/wonderful-sagan-9jmtgh`):** "use
+   Blender to improve all character models". Step 1 is done: `tools/models/build_people.py`
+   (Blender 5.3 as the `bpy` Python module) models men's and women's bodies with faces, hands and
+   feet, plus outfit pieces (hair, beard, moustache, saree with pallu, lungi, kurta, collar, cuffs,
+   trouser bottoms, belt, shoes, chappals, helmet, police cap, backpack, lathi, bangles, earrings,
+   bindi, jasmine, badge, name tag). It exports `public/models/people.glb`. Every piece is skinned
+   with blended weights to the same 13 bones as `human.js`, and the rest rotations are identity, so
+   the existing poses work unchanged. Each face's colour region is stored in TEXCOORD_0
+   (u = region + 0.5, v = shade), so the game colours outfits itself. There is an `_lod` version of
+   each big piece. Previews: `docs/people.png`, `docs/people-faces.png` (`--preview <folder>`
+   renders them with Cycles). **Step 2 (not started):** assemble people from the GLB in `human.js`.
+   Keep one mesh per person, pick the LOD by distance and check frame time with the headless scripts.
+
 ## 7. Testing (headless)
 
 The game is tested in headless Chromium with software WebGL (SwiftShader), driven through
@@ -211,7 +224,8 @@ lock, 0–100 km/h 5.3 s, 26.7 m from 100 km/h.
 7. **Undecided:** WebGPU renderer (benchmarked ~2× CPU cost on the WebGL2 fallback; needs the
    owner's decision).
 8. When ready: open a PR from `claude/clever-carson-z0m3zn` to `main`.
-9. Poly Haven has no character models (its only creature is a rat), so people are still procedural.
+9. People are still procedural in the game. `public/models/people.glb` (see history item 7) is ready to
+   replace them in `human.js` (step 2).
 
 ## 9. Prompt to start a new session
 

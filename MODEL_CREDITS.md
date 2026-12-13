@@ -2,6 +2,9 @@
 
 Almost everything in the game is generated in code. These are the exceptions.
 
+(The people in `public/models/people.glb` are the game's own, modelled by `tools/models/build_people.py`
+in Blender. They need no credit.)
+
 ## Vehicles
 
 This work is based on "Bus Simulator India - Traffic Cars"
