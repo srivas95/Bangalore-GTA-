@@ -1,7 +1,14 @@
-// Procedural people: one rigidly-skinned mesh per person (a single draw call) with a
-// 13-bone skeleton, so crowds stay cheap while limbs bend at knees and elbows.
+// People: one skinned mesh per person (a single draw call) on a 13-bone skeleton, posed by the
+// functions below. The bodies and clothes are modelled in Blender (tools/models/build_people.py,
+// public/models/people.glb): each person is put together from pieces (body, hair, saree, shoes...)
+// whose faces are tagged with colour regions, and coloured by a small palette of their own, so a
+// handful of shared geometries dress the whole city. Up close a person is drawn in full detail,
+// further away from the cheaper _lod pieces. If the models fail to load, people are built from
+// primitives as before (createProceduralHuman).
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBuilder, buildSkinned } from '../world/meshBuilder.js';
 import { put } from '../world/landmarks.js';
 
@@ -31,13 +38,13 @@ const G = {
 export const B = { root: 0, hips: 1, spine: 2, chest: 3, neck: 4, shL: 5, elL: 6, shR: 7, elR: 8, thL: 9, knL: 10, thR: 11, knR: 12 };
 const HIP_Y = 0.92;
 
-function makeBones() {
-  const mk = (x, y, z) => { const b = new THREE.Bone(); b.position.set(x, y, z); return b; };
-  const bones = [
-    mk(0, 0, 0), mk(0, HIP_Y, 0), mk(0, 0.16, 0), mk(0, 0.24, 0), mk(0, 0.18, 0),
-    mk(0.2, 0.14, 0), mk(0, -0.29, 0), mk(-0.2, 0.14, 0), mk(0, -0.29, 0),
-    mk(0.095, 0, 0), mk(0, -0.45, 0), mk(-0.095, 0, 0), mk(0, -0.45, 0),
-  ];
+const MALE_REST = [[0, 0, 0], [0, HIP_Y, 0], [0, 0.16, 0], [0, 0.24, 0], [0, 0.18, 0], [0.2, 0.14, 0], [0, -0.29, 0],
+  [-0.2, 0.14, 0], [0, -0.29, 0], [0.095, 0, 0], [0, -0.45, 0], [-0.095, 0, 0], [0, -0.45, 0]];
+
+// rest: each bone's offset from its parent, in B order.
+function makeBones(rest = MALE_REST) {
+  const bones = rest.map(([x, y, z]) => { const b = new THREE.Bone(); b.position.set(x, y, z); return b; });
+  bones[B.hips].userData.y0 = rest[B.hips][1];
   const [root, hips, spine, chest, neck, shL, elL, shR, elR, thL, knL, thR, knR] = bones;
   root.add(hips); hips.add(spine, thL, thR); spine.add(chest); chest.add(neck, shL, shR);
   shL.add(elL); shR.add(elR); thL.add(knL); thR.add(knR);
@@ -46,9 +53,224 @@ function makeBones() {
 
 const pick = (a, r) => a[Math.floor(r() * a.length)];
 
-// opts: outfit ('shirt'|'kurta'|'saree'|'lungi'|'office'|'police'|'churidar'|'tshirt'), skin, top, bottom,
-// helmet (true|colour), bag (colour), lathi (bool), shoes.
+// ---------------------------------------------------------------- Blender people
+
+const people = { M: null, F: null, regions: null };
+const BONE_NAMES = Object.keys(B);
+const LOD_NEAR = 14; // metres from the camera where people switch to their cheaper pieces
+
+export async function loadPeople(url = './models/people.glb') {
+  let gltf;
+  try { gltf = await new GLTFLoader().loadAsync(url); } catch (e) { console.warn('People not loaded:', e.message); return 0; }
+  let meta;
+  try { meta = JSON.parse(gltf.scene.userData.people); } catch { console.warn('People: no metadata'); return 0; }
+  gltf.scene.updateMatrixWorld(true);
+  let n = 0;
+  for (const key of ['M', 'F']) {
+    const rig = gltf.scene.getObjectByName(`${key}_rig`);
+    if (!rig) return 0;
+    const rest = BONE_NAMES.map((name) => { const o = rig.getObjectByName(name); return o ? o.position.toArray() : [0, 0, 0]; });
+    const pieces = {};
+    rig.traverse((o) => {
+      if (!o.isSkinnedMesh || !o.name.startsWith(key + '_')) return;
+      pieces[o.name.slice(2)] = pieceGeometry(o);
+      n++;
+    });
+    people[key] = { rest, pieces, cache: new Map() };
+  }
+  people.regions = Object.fromEntries(meta.regions.map((r, i) => [r, i]));
+  return n;
+}
+
+// The glTF mesh's attributes, renamed and retyped so every piece merges with every other: joints
+// in B order, and the colour region and shade (TEXCOORD_0) as `rs`.
+function pieceGeometry(mesh) {
+  const src = mesh.geometry;
+  const map = mesh.skeleton.bones.map((b) => B[b.name] ?? 0);
+  const si = src.attributes.skinIndex, sw = src.attributes.skinWeight, uv = src.attributes.uv;
+  const n = src.attributes.position.count;
+  const idx = new Uint8Array(n * 4), wts = new Float32Array(n * 4), rs = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 4; k++) { idx[i * 4 + k] = map[si.getComponent(i, k)]; wts[i * 4 + k] = sw.getComponent(i, k); }
+    rs[i * 2] = uv.getX(i); rs[i * 2 + 1] = uv.getY(i);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(src.attributes.position.array.slice(), 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(src.attributes.normal.array.slice(), 3));
+  g.setAttribute('rs', new THREE.BufferAttribute(rs, 2));
+  g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(idx, 4));
+  g.setAttribute('skinWeight', new THREE.BufferAttribute(wts, 4));
+  g.setIndex(new THREE.BufferAttribute(Uint32Array.from(src.index.array), 1));
+  return g;
+}
+
+const noop = () => {};
+// One shared geometry per body, detail and set of pieces (people with the same clothes differ only
+// in colour). Never disposed: vehicles and the pedestrian pool dispose what they drop, and these
+// are shared.
+function assembled(key, list, lod) {
+  const P = people[key];
+  const id = (lod ? 'lo:' : 'hi:') + list.join(',');
+  let e = P.cache.get(id);
+  if (!e) {
+    const geos = list.map((name) => (lod && P.pieces[name + '_lod']) || P.pieces[name]).filter(Boolean);
+    const geometry = mergeGeometries(geos, false);
+    geometry.computeBoundingSphere();
+    const sphere = geometry.boundingSphere.clone();
+    sphere.radius += 0.6; // limbs swing outside the bind pose
+    geometry.dispose = noop;
+    e = { geometry, sphere };
+    P.cache.set(id, e);
+  }
+  return e;
+}
+
+// MeshStandardMaterial whose colour comes from the person's palette, picked per vertex by region.
+// All people share one shader program; each has its own small palette.
+function personMaterial(pal) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, color: new THREE.Color(0.84, 0.84, 0.84) });
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uPal = { value: pal };
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', `#include <common>\nattribute vec2 rs;\nuniform vec3 uPal[${pal.length / 3}];`)
+      .replace('#include <color_vertex>', 'vColor = vec4( uPal[ int( rs.x ) ] * rs.y, 1.0 );');
+  };
+  m.customProgramCacheKey = () => 'person' + pal.length;
+  return m;
+}
+
+const lin = (hex) => new THREE.Color(hex); // THREE.Color(hex) is already converted to linear
+
+// opts: outfit ('shirt'|'kurta'|'saree'|'lungi'|'office'|'police'|'churidar'|'tshirt'), female, skin, top,
+// bottom, helmet (true|colour), bag (colour), lathi (bool), shoes, bangles (false to leave off).
 export function createHuman(opts = {}, r = Math.random) {
+  if (!people.M) return createProceduralHuman(opts, r);
+  const outfit = opts.outfit || pick(['shirt', 'shirt', 'tshirt', 'kurta', 'saree', 'saree', 'churidar', 'lungi', 'office', 'office'], r);
+  const female = opts.female ?? (outfit === 'saree' || outfit === 'churidar' || (['tshirt', 'office'].includes(outfit) && r() < 0.35));
+  const skin = opts.skin ?? pick(SKIN, r);
+  let top = opts.top ?? pick(SHIRTS, r);
+  let bottom = opts.bottom ?? pick(PANTS, r);
+  if (outfit === 'police') { top = 0xb59a62; bottom = 0xb59a62; }
+  if (outfit === 'office') { top = opts.top ?? pick([0xffffff, 0xd0d8e8, 0xb0c8e8, 0xf0e0e8], r); bottom = opts.bottom ?? pick([0x2a2a2a, 0x2a3040], r); }
+  if (outfit === 'lungi') bottom = pick([0xffffff, 0x2a6a4a, 0x3a4aa0, 0xa03a3a, 0xf0e8d0], r);
+  if (outfit === 'kurta') { top = pick([0xffffff, 0xf0e0c0, 0x9ab8d8, 0xe8a0a0, 0x7a9a5a], r); bottom = 0xf4f0e8; }
+  const saree = outfit === 'saree' ? pick(SAREES, r) : null;
+  if (outfit === 'churidar') { top = pick(SAREES, r); bottom = pick([0xf4f0e8, 0x2a2a2a, 0xe8c070], r); }
+  const blouse = saree ? pick([0xd8a020, 0x2a2a6a, 0x8a1a1a, saree], r) : top;
+  const shoes = opts.shoes ?? (outfit === 'police' ? 0x1a1208 : pick([0x2a2018, 0x111111, 0x6a4a2a, 0xe8e8e8], r));
+  const hair = r() < 0.12 && !female ? 0x8a8a88 : 0x15100c;
+  const helmet = opts.helmet ? (opts.helmet === true ? pick([0x111111, 0xc0182a, 0xf0f0f0, 0x2a4ac0, 0xe8c020], r) : opts.helmet) : null;
+
+  const key = female ? 'F' : 'M';
+  const list = ['body'];
+  const c = { skin, top: blouse, bottom, hair, shoe: shoes, garment: top, trim: top, cap: 0x2a2a6a, band: 0x1a1a4a, bag: opts.bag ?? 0x333333 };
+  let longSleeves = false, shortCuffs = false, bareLegs = false, bareWaist = false;
+  // Hair and face.
+  if (female) {
+    list.push('hair_long');
+    if (r() < 0.6) { list.push('plait'); if (r() < 0.6) list.push('jasmine'); } else if (!helmet) list.push('bun');
+    if (r() < 0.8) list.push('earrings');
+    if (r() < (saree ? 0.85 : 0.5)) list.push('bindi');
+  } else {
+    if (helmet || !(opts.bald ?? (!opts.outfit && r() < 0.04))) list.push('hair_short');
+    if (r() < 0.55) list.push('moustache');
+    if (r() < 0.15) list.push('beard');
+  }
+  if (helmet) { list.push('helmet'); c.cap = helmet; c.trim = 0x222222; }
+  else if (outfit === 'police') list.push('police_cap');
+  // Clothes.
+  let footwear = 'shoes';
+  switch (outfit) {
+    case 'saree':
+      list.push('saree', 'pallu');
+      c.garment = saree; c.trim = pick([0xe8b030, 0xd4a017, blouse, 0x1a1a1a], r);
+      shortCuffs = true; bareLegs = true; bareWaist = true; footwear = 'chappals';
+      break;
+    case 'churidar':
+      list.push('kurta', 'cuffs_long'); c.garment = top; c.trim = pick([0xe8c070, top, 0xf4f0e8], r);
+      longSleeves = true; footwear = 'chappals';
+      break;
+    case 'kurta':
+      list.push('kurta', 'cuffs_long'); c.garment = top; c.trim = top; longSleeves = true; footwear = 'chappals';
+      break;
+    case 'lungi':
+      list.push('lungi'); c.garment = bottom; c.trim = pick([0xf0e8d0, 0xa03a3a, 0x2a2a6a, bottom], r);
+      shortCuffs = r() < 0.5; bareLegs = true; footwear = 'chappals';
+      break;
+    case 'office':
+      list.push('collar', 'cuffs_long', 'belt', 'trouser_legs'); longSleeves = true;
+      if (r() < 0.6) list.push('badge');
+      break;
+    case 'police':
+      list.push('collar', 'belt', 'name_tag', 'trouser_legs'); shortCuffs = true;
+      break;
+    case 'tshirt':
+      list.push('trouser_legs');
+      break;
+    default: // shirt
+      list.push('collar', 'trouser_legs');
+      longSleeves = r() < 0.4; shortCuffs = !longSleeves;
+      if (longSleeves) list.push('cuffs_long');
+      footwear = r() < 0.6 ? 'shoes' : 'chappals';
+  }
+  if (shortCuffs) list.push('cuffs_short');
+  list.push(opts.shoes !== undefined ? 'shoes' : footwear);
+  if (opts.bag) list.push('bag');
+  if (opts.lathi) list.push('lathi');
+  if (female && opts.bangles !== false && (saree || outfit === 'churidar' || r() < 0.3)) list.push('bangles');
+
+  // Palette.
+  const R = people.regions;
+  const pal = new Float32Array(Object.keys(R).length * 3);
+  const set = (name, hex) => { const i = R[name]; if (i === undefined) return; const k = lin(hex); pal[i * 3] = k.r; pal[i * 3 + 1] = k.g; pal[i * 3 + 2] = k.b; };
+  const legs = bareLegs ? skin : bottom;
+  for (const [name, hex] of [['head', skin], ['neck', skin], ['hand', skin], ['foot', skin], ['chest', blouse],
+    ['waist', bareWaist ? skin : blouse], ['pelvis', outfit === 'kurta' || outfit === 'churidar' ? top : bottom],
+    ['arm_hi', blouse], ['arm_lo', longSleeves ? blouse : skin], ['forearm', longSleeves ? blouse : skin],
+    ['thigh', legs], ['shin', legs], ['brow', hair], ['hair', hair], ['shoe', shoes], ['sole', 0x2a2420],
+    ['garment', c.garment], ['trim', c.trim], ['collar', blouse], ['cap', c.cap], ['cap_band', c.band],
+    ['visor', 0x111111], ['bag', c.bag], ['strap', 0x222222], ['metal', 0xd4a017], ['leather', 0x3a2414],
+    ['wood', 0x8a5a2a], ['white', 0xf4f4ee], ['navy', 0x2a2a6a], ['bindi', 0x9a0a1a], ['eye_white', 0xe8e4dc],
+    ['iris', 0x1a1008]]) set(name, hex);
+  { const k = lin(skin); const i = R.lip * 3; pal[i] = k.r * 0.72; pal[i + 1] = k.g * 0.48; pal[i + 2] = k.b * 0.48; }
+
+  // Mesh: full detail near the camera, the cheaper pieces further away, one skeleton for both.
+  list.sort();
+  const hiE = assembled(key, list, false), loE = assembled(key, list, true);
+  const bones = makeBones(people[key].rest);
+  const skel = new THREE.Skeleton(bones);
+  const mat = personMaterial(pal);
+  const hi = new THREE.SkinnedMesh(hiE.geometry, mat);
+  hi.add(bones[0]);
+  hi.updateMatrixWorld(true);
+  hi.bind(skel);
+  const lo = new THREE.SkinnedMesh(loE.geometry, mat);
+  lo.bind(skel, hi.bindMatrix);
+  for (const [m, e] of [[hi, hiE], [lo, loE]]) { m.boundingSphere = e.sphere; m.castShadow = false; m.receiveShadow = false; }
+  const lod = new THREE.LOD();
+  lod.addLevel(hi, 0);
+  lod.addLevel(lo, LOD_NEAR, 0.1);
+  const group = new THREE.Group();
+  group.add(lod);
+  group.userData.blob = { w: 1.2, l: 1.2 };
+  group.updateMatrixWorld = skipWhenHidden;
+  const bn = {};
+  for (const [k, i] of Object.entries(B)) bn[k] = bones[i];
+  return {
+    group, mesh: hi, lodMesh: lo, bones: bn, phase: r() * 6, outfit, female, gait: saree ? 0.6 : 1,
+    legs: [bn.thL, bn.thR], arms: [bn.shL, bn.shR], torso: hi,
+  };
+}
+
+// Free what belongs to one person (the shared geometry stays).
+export function disposeHuman(h) {
+  h.mesh.skeleton?.dispose();
+  h.mesh.material?.dispose();
+}
+
+// ---------------------------------------------------------------- primitives (fallback)
+
+export function createProceduralHuman(opts = {}, r = Math.random) {
   const outfit = opts.outfit || pick(['shirt', 'shirt', 'tshirt', 'kurta', 'saree', 'saree', 'churidar', 'lungi', 'office', 'office'], r);
   const female = opts.female ?? (outfit === 'saree' || outfit === 'churidar' || (['tshirt', 'office'].includes(outfit) && r() < 0.35));
   const skin = opts.skin ?? pick(SKIN, r);
@@ -144,7 +366,7 @@ export function createHuman(opts = {}, r = Math.random) {
 function reset(h) {
   const b = h.bones;
   for (const k in b) b[k].rotation.set(0, 0, 0);
-  b.hips.position.y = HIP_Y;
+  b.hips.position.y = b.hips.userData.y0;
 }
 
 export function animateWalk(h, dt, speed) {
@@ -164,7 +386,7 @@ export function animateWalk(h, dt, speed) {
   b.shL.rotation.z = 0.06; b.shR.rotation.z = -0.06;
   b.spine.rotation.x = run ? 0.18 : 0.03;
   b.chest.rotation.y = s * 0.12 * amp;
-  b.hips.position.y = HIP_Y + Math.abs(c) * (run ? 0.06 : 0.025);
+  b.hips.position.y = b.hips.userData.y0 + Math.abs(c) * (run ? 0.06 : 0.025);
 }
 
 export function poseIdle(h, t) {
@@ -198,6 +420,7 @@ export function poseWait(h, t, impatient = 0) {
 export function poseSit(h) {
   reset(h);
   const b = h.bones;
+  b.hips.position.y = HIP_Y; // seats are placed for this hip height, whoever sits on them
   b.thL.rotation.x = b.thR.rotation.x = -1.45;
   b.knL.rotation.x = b.knR.rotation.x = 1.4;
   b.thL.rotation.z = 0.08; b.thR.rotation.z = -0.08;
@@ -221,7 +444,7 @@ function guard(b, side = 1, crouch = 1) {
   b.thR.rotation.x = 0.22 * crouch; b.knR.rotation.x = 0.3 * crouch;
   b.hips.rotation.y = 0.25 * side * crouch;
   b.chest.rotation.y = -0.15 * side * crouch;
-  b.hips.position.y = HIP_Y - 0.05 * crouch;
+  b.hips.position.y = b.hips.userData.y0 - 0.05 * crouch;
 }
 
 // k: 0..1 progress of a punch with the given hand (+1 left, -1 right).
@@ -257,7 +480,7 @@ export function poseKick(h, k) {
   b.thL.rotation.x = 0.05; b.knL.rotation.x = 0.25 * chamber;
   b.spine.rotation.x = -0.35 * ext - 0.08 * chamber;
   b.hips.rotation.y = -0.2 * ext;
-  b.hips.position.y = HIP_Y - 0.03 * chamber;
+  b.hips.position.y = b.hips.userData.y0 - 0.03 * chamber;
   b.shL.rotation.x = -0.95 + 0.6 * ext; b.shR.rotation.x = -0.95 + 0.9 * ext;
   b.shL.rotation.z = -0.15 + 0.7 * ext; b.shR.rotation.z = 0.15 - 0.9 * ext;
   b.elL.rotation.x = b.elR.rotation.x = -2.0 + 1.1 * ext;
@@ -277,7 +500,7 @@ export function poseStagger(h, k) {
   b.elL.rotation.x = b.elR.rotation.x = -0.8 * hit;
   b.thL.rotation.x = 0.25 * hit; b.knL.rotation.x = 0.35 * hit;
   b.thR.rotation.x = -0.35 * hit; b.knR.rotation.x = 0.5 * hit;
-  b.hips.position.y = HIP_Y - 0.08 * hit;
+  b.hips.position.y = b.hips.userData.y0 - 0.08 * hit;
 }
 
 // Getting into a car through the driver's door: reach for the handle, duck, slide onto the seat.
@@ -290,7 +513,7 @@ export function poseEnterCar(h, k) {
   b.spine.rotation.x = 0.55 * duck; b.neck.rotation.x = 0.25 * duck;
   b.thL.rotation.x = b.thR.rotation.x = -1.2 * duck;
   b.knL.rotation.x = b.knR.rotation.x = 1.3 * duck;
-  b.hips.position.y = HIP_Y - 0.35 * duck;
+  b.hips.position.y = b.hips.userData.y0 - 0.35 * duck;
   b.shL.rotation.x = -0.5 * duck; b.elL.rotation.x = -0.6 * duck;
 }
 
@@ -307,7 +530,7 @@ export function poseMount(h, k) {
   b.spine.rotation.x = 0.25 * lift;
   b.shL.rotation.x = b.shR.rotation.x = -0.5 * lift - 0.85 * sit;
   b.elL.rotation.x = b.elR.rotation.x = -0.45 * sit;
-  b.hips.position.y = HIP_Y - 0.05 * lift;
+  b.hips.position.y = b.hips.userData.y0 + (HIP_Y - b.hips.userData.y0) * sit - 0.05 * lift;
 }
 
 // A Bengaluru constable's lathi swing (raised overhead, brought down).

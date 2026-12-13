@@ -160,8 +160,15 @@ settings) selects the phone detail level.
    the existing poses work unchanged. Each face's colour region is stored in TEXCOORD_0
    (u = region + 0.5, v = shade), so the game colours outfits itself. There is an `_lod` version of
    each big piece. Previews: `docs/people.png`, `docs/people-faces.png` (`--preview <folder>`
-   renders them with Cycles). **Step 2 (not started):** assemble people from the GLB in `human.js`.
-   Keep one mesh per person, pick the LOD by distance and check frame time with the headless scripts.
+   renders them with Cycles). **Step 2 (done):** `human.js` `loadPeople()` (awaited in `main.js`
+   before anything makes a person) reads the GLB; `createHuman` picks pieces for the outfit,
+   merges them into one geometry shared by everyone with the same pieces (cached and never disposed;
+   `geometry.dispose` is a no-op), and gives each person a palette, a `personMaterial` and a
+   `THREE.LOD` of two SkinnedMeshes (full pieces under 14 m, `_lod` pieces beyond) on one skeleton.
+   Female bodies have their own bone offsets (hips at 0.874); seated poses use the male hip height.
+   `?people=0` keeps the old primitive people. `disposeHuman(h)` frees one person.
+   `tools/headless/people-shots.mjs`: crowd shots, a row of pedestrians close up, and render stats.
+   Majestic, old vs new: 598 vs 563 draws, 0.68 vs 0.70 M triangles, heap 747 vs 703 MB.
 
 ## 7. Testing (headless)
 
@@ -187,6 +194,7 @@ The game is tested in headless Chromium with software WebGL (SwiftShader), drive
 | `police-nav.mjs` | 8 Hoysalas route to a standing player; compares against the old physics in `oldstep.json` |
 | `views.mjs` | Screenshots from fixed lat/lon camera positions (`VIEWS=kbs_aerial,cubbon_aerial,...`) |
 | `landmark-shots.mjs`, `vehicle-shots.mjs` | Close-ups of every landmark / every car model and type |
+| `people-shots.mjs` | Crowd shots, a close row of pedestrians, the player; draws, triangles, render ms (`PEOPLE=0` for the old people) |
 | `load-probe.mjs`, `load-cpu-profile.mjs` | Load time, heap, geometry counts; CPU profile of the load |
 
 Latest results (v0.11.0): 2 game minutes at rush hour, share of nearby traffic stopped for
@@ -224,8 +232,7 @@ lock, 0–100 km/h 5.3 s, 26.7 m from 100 km/h.
 7. **Undecided:** WebGPU renderer (benchmarked ~2× CPU cost on the WebGL2 fallback; needs the
    owner's decision).
 8. When ready: open a PR from `claude/clever-carson-z0m3zn` to `main`.
-9. People are still procedural in the game. `public/models/people.glb` (see history item 7) is ready to
-   replace them in `human.js` (step 2).
+9. People come from `public/models/people.glb` (history item 7); they fall back to primitives if it fails to load.
 
 ## 9. Prompt to start a new session
 

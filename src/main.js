@@ -16,6 +16,7 @@ import { Police } from './systems/police.js';
 import { Environment } from './systems/environment.js';
 import { Traffic } from './entities/traffic.js';
 import { loadPackVehicles } from './entities/packVehicles.js';
+import { loadPeople } from './entities/human.js';
 import { loadProps, PropField } from './world/props.js';
 import { loadPhotos } from './world/textures.js';
 import { LiveWeather, describe } from './systems/liveWeather.js';
@@ -69,6 +70,8 @@ async function init() {
   // The traffic-cars pack (vehicle models) loads while the fonts do; it's needed before traffic.
   const packLoad = loadPackVehicles();
   const propsLoad = loadProps(), photosLoad = loadPhotos();
+  // ?people=0 keeps the old primitive people (for comparisons).
+  const peopleLoad = new URLSearchParams(location.search).get('people') === '0' ? Promise.resolve(0) : loadPeople();
   // Wait for the Kannada font so the canvas-painted signs render the script.
   try {
     await Promise.race([Promise.all(['26px "Noto Sans Kannada"', '40px "Oswald"', '800 40px "Baloo Tamma 2"', '40px "Anton"', '40px "Yellowtail"'].map((f) => document.fonts.load(f, 'ಕನ್ನಡ Aa'))),
@@ -112,6 +115,7 @@ async function init() {
   await photosLoad;
   const city = buildCity(scene, layout, colliders, renderer);
   await propsLoad;
+  await peopleLoad;
   const propField = new PropField(scene, city.props);
   const metro = buildMetro(scene, layout, colliders);
   const signals = new Signals(scene, layout);

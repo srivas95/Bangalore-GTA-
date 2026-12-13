@@ -2,7 +2,7 @@
 // (and jaywalk), chai-stall regulars, cows, and how people react when you hit them.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createHuman, animateWalk, poseIdle, poseDown, poseWait, posePunch, poseFight, poseHandsUp, poseStagger, poseHail } from './human.js';
+import { createHuman, disposeHuman, animateWalk, poseIdle, poseDown, poseWait, posePunch, poseFight, poseHandsUp, poseStagger, poseHail } from './human.js';
 import { MeshBuilder, BuilderSet } from '../world/meshBuilder.js';
 import { put } from '../world/landmarks.js';
 import { mulberry32 } from '../world/textures.js';
@@ -93,7 +93,7 @@ export class StreetLife {
   freePed(p, index) {
     this.scene.remove(p.h.group);
     if (this.pool.length < 80 && !p.temp) this.pool.push(p.h);
-    else { p.h.torso.geometry.dispose(); p.h.torso.skeleton.dispose(); } // pool full: free its GPU buffers
+    else disposeHuman(p.h); // pool full: free its GPU buffers
     if (index >= 0) this.peds.splice(index, 1);
   }
 
