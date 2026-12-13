@@ -18,6 +18,7 @@ import { Traffic } from './entities/traffic.js';
 import { loadPackVehicles } from './entities/packVehicles.js';
 import { loadPeople } from './entities/human.js';
 import { loadProps, PropField } from './world/props.js';
+import { loadTrees } from './world/trees.js';
 import { loadPhotos } from './world/textures.js';
 import { LiveWeather, describe } from './systems/liveWeather.js';
 import { StreetLife } from './entities/pedestrians.js';
@@ -70,6 +71,8 @@ async function init() {
   // The traffic-cars pack (vehicle models) loads while the fonts do; it's needed before traffic.
   const packLoad = loadPackVehicles();
   const propsLoad = loadProps(), photosLoad = loadPhotos();
+  // ?trees=0 keeps the old procedural trees (for comparisons).
+  const treesLoad = new URLSearchParams(location.search).get('trees') === '0' ? Promise.resolve(0) : loadTrees();
   // ?people=0 keeps the old primitive people (for comparisons).
   const peopleLoad = new URLSearchParams(location.search).get('people') === '0' ? Promise.resolve(0) : loadPeople();
   // Wait for the Kannada font so the canvas-painted signs render the script.
@@ -113,6 +116,7 @@ async function init() {
   const layout = new Layout();
   const colliders = new Colliders();
   await photosLoad;
+  await treesLoad;
   const city = buildCity(scene, layout, colliders, renderer);
   await propsLoad;
   await peopleLoad;

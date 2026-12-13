@@ -61,6 +61,7 @@ settings) selects the phone detail level.
 | `src/entities/vehicle.js` | **Vehicle physics** (San Andreas-style handling table), damage, fire, visuals |
 | `src/entities/vehicleModels.js`, `carBodies.js`, `liveries.js` | Vehicle types (`VEHICLE_TYPES`), builders, real Indian car models (`CAR_MODELS`, `TYPE_MODELS`), liveries |
 | `src/entities/packVehicles.js` | The traffic-cars pack (`public/models/traffic-cars.glb`, built by `tools/models/prepare_traffic_cars.py`): `PACK_TYPES` maps each pack vehicle to a game type, `PACK_SHARE` how often a type uses the pack; each vehicle is baked at load into one skinned mesh (wheel bones) with one atlas material |
+| `src/world/trees.js` | The Blender trees (`public/models/trees.glb`, built by `tools/models/build_trees.py`): species choice per placement, static far instancing per chunk, dynamic near instancing |
 | `src/world/props.js` | Poly Haven street props (`public/models/street-props.glb`, `tools/models/prepare_polyhaven.py`); `city.js` `streetProps()` lays them out, one instanced mesh per kind holds the nearest |
 | `src/entities/traffic.js` | **AI traffic** (kinematic lane-following, junction reservation, contacts and crashes) |
 | `src/entities/player.js`, `pedestrians.js`, `human.js`, `gangs.js` | Player, street life, people, rowdies |
@@ -150,8 +151,8 @@ settings) selects the phone detail level.
    - Story: Acts II and III (10 missions). Act III is played as Vinay.
    - Live weather from Open-Meteo.
 
-7. **Character models in Blender (in progress, branch `claude/wonderful-sagan-9jmtgh`):** "use
-   Blender to improve all character models". Step 1 is done: `tools/models/build_people.py`
+7. **Models in Blender (in progress, branch `claude/wonderful-sagan-9jmtgh`):** "use
+   Blender to improve all character models", then "trees, the building kit and vehicles". Step 1 is done: `tools/models/build_people.py`
    (Blender 5.3 as the `bpy` Python module) models men's and women's bodies with faces, hands and
    feet, plus outfit pieces (hair, beard, moustache, saree with pallu, lungi, kurta, collar, cuffs,
    trouser bottoms, belt, shoes, chappals, helmet, police cap, backpack, lathi, bangles, earrings,
@@ -169,6 +170,24 @@ settings) selects the phone detail level.
    `?people=0` keeps the old primitive people. `disposeHuman(h)` frees one person.
    `tools/headless/people-shots.mjs`: crowd shots, a row of pedestrians close up, and render stats.
    Majestic, old vs new: 598 vs 563 draws, 0.68 vs 0.70 M triangles, heap 747 vs 703 MB.
+   **Trees (done):** `tools/models/build_trees.py` grows eight species in Blender (rain tree,
+   gulmohar, pink trumpet `tabebuia`, coconut `palm`, `ashoka` (the columnar mast tree), `banyan`
+   with aerial roots, `eucalyptus`, `jacaranda`): a trunk and levels of branches as bark tubes, and
+   leaf cards filling a canopy shell round the twig ends, with normals pointing out of the canopy.
+   Each species is one mesh (wood and leaves) in three versions (full, `_lod`, `_far`), exported to
+   `public/models/trees.glb`, all mapped into one atlas painted at start-up (`textures.js`
+   `treeAtlas`: leaf clusters, a palm frond, bark); colours are vertex colours. `src/world/trees.js`
+   loads it (`loadTrees`, awaited in `main.js` before `buildCity`) and draws it (`buildTrees`,
+   called from `city.js` `buildInstancedTrees`): static instanced meshes per species per 320 m chunk
+   with the `_far` version, and for the chunks near the camera, dynamic instanced meshes per species
+   and version refilled every 4 m of camera movement (full detail within 80 m, 40 m on lite; `_lod`
+   to 200 m, 130 m on lite). The species is picked from the placement's `k` (avenue, park, rural,
+   lake, the block's zone; `t: 2` front-yard trees; `t: 1` is always gulmohar) and a hash of its
+   position, so the city's random sequence and layout are unchanged. `?trees=0` keeps the old
+   procedural trees. `tools/headless/tree-shots.mjs`: Cubbon, Lalbagh, an avenue, Ulsoor, the
+   countryside and a view over the city, with stats. Lite, old vs new: Cubbon 425 vs 479 draws,
+   0.46 vs 0.44 M triangles; avenue 358 vs 400, 0.53 vs 0.48 M; over the city 598 vs 637, 0.61 vs
+   0.52 M; render times within noise. Previews: `docs/trees.png`, `docs/trees-ingame.png`.
 
 ## 7. Testing (headless)
 
@@ -194,6 +213,7 @@ The game is tested in headless Chromium with software WebGL (SwiftShader), drive
 | `police-nav.mjs` | 8 Hoysalas route to a standing player; compares against the old physics in `oldstep.json` |
 | `views.mjs` | Screenshots from fixed lat/lon camera positions (`VIEWS=kbs_aerial,cubbon_aerial,...`) |
 | `landmark-shots.mjs`, `vehicle-shots.mjs` | Close-ups of every landmark / every car model and type |
+| `tree-shots.mjs` | Trees in parks, on an avenue, by a lake, in the countryside, over the city; draws, triangles, render ms (`TREES=0` for the old trees, `DETAIL=full`, `ONLY=cubbon,avenue`) |
 | `people-shots.mjs` | Crowd shots, a close row of pedestrians, the player; draws, triangles, render ms (`PEOPLE=0` for the old people) |
 | `load-probe.mjs`, `load-cpu-profile.mjs` | Load time, heap, geometry counts; CPU profile of the load |
 
@@ -232,7 +252,10 @@ lock, 0–100 km/h 5.3 s, 26.7 m from 100 km/h.
 7. **Undecided:** WebGPU renderer (benchmarked ~2× CPU cost on the WebGL2 fallback; needs the
    owner's decision).
 8. When ready: open a PR from `claude/clever-carson-z0m3zn` to `main`.
-9. People come from `public/models/people.glb` (history item 7); they fall back to primitives if it fails to load.
+9. People come from `public/models/people.glb` and trees from `public/models/trees.glb` (history
+   item 7); each falls back to the old procedural models if its file fails to load. The trees add
+   ~40-60 draw calls (one static mesh per species per chunk); a shared far-away mesh for the
+   broadleaf species, tinted per instance, would bring that back down.
 
 ## 9. Prompt to start a new session
 

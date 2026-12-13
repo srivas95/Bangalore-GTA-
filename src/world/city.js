@@ -13,6 +13,7 @@ import { metroRoutes } from './metro.js';
 import { CURB_H, SHOP_SIGNS, FUEL_BRANDS } from '../config.js';
 import { DETAIL, textScale } from './detail.js';
 import { withAO } from './ao.js';
+import { treesLoaded, buildTrees } from './trees.js';
 import { facadeSurface, windowSurface, shopSurface, groundSurface } from './surface.js';
 
 const rng = T.mulberry32(20240607);
@@ -144,13 +145,13 @@ export function buildCity(scene, layout, colliders, renderer) {
       for (let k = 0; k < 18; k++) {
         const x = rand(i.minX + 3, i.maxX - 3), z = rand(i.minZ + 3, i.maxZ - 3);
         if (Math.abs(x - cx) < 40 && Math.abs(z - cz) < 34) continue;
-        trees.push({ x, z, s: rand(0.9, 1.4), t: rng() < 0.2 ? 1 : 0 });
+        trees.push({ x, z, s: rand(0.9, 1.4), t: rng() < 0.2 ? 1 : 0, k: 'park' });
       }
       return;
     }
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2;
-      trees.push({ x: cx + Math.cos(a) * radius, z: cz + Math.sin(a) * radius, s: rand(0.7, 1.0), t: k % 3 === 0 ? 1 : 0 });
+      trees.push({ x: cx + Math.cos(a) * radius, z: cz + Math.sin(a) * radius, s: rand(0.7, 1.0), t: k % 3 === 0 ? 1 : 0, k: 'park' });
     }
   };
   const anims = []; // per-frame updates registered by landmarks (the airport's planes)
@@ -595,7 +596,7 @@ export function buildCity(scene, layout, colliders, renderer) {
     const c = centreLot(block, 20, 30);
     if (c) eachLot([c], (lot) => {
       if (rng() < 0.5) building(lot, { style: 'apartment', floors: Math.round(rand(3, 6)), tint: pick(PASTELS), block });
-      else for (let k = 0; k < 5; k++) treeAt(rand(lot.minX, lot.maxX), rand(lot.minZ, lot.maxZ), rand(0.8, 1.3), 0);
+      else for (let k = 0; k < 5; k++) treeAt(rand(lot.minX, lot.maxX), rand(lot.minZ, lot.maxZ), rand(0.8, 1.3), 0, { k: 'park' });
     });
   }
 
@@ -648,7 +649,7 @@ export function buildCity(scene, layout, colliders, renderer) {
       if (block.placed.some((q) => pointInPoly(x, z, q))) continue;
       if (nearRail(x, z, 9)) continue;
       void i;
-      trees.push({ x, z, s: rand(...size), t: rng() < pinkChance ? 1 : 0 });
+      trees.push({ x, z, s: rand(...size), t: rng() < pinkChance ? 1 : 0, k: block.zone });
       placed++;
     }
   }
@@ -803,7 +804,7 @@ export function buildCity(scene, layout, colliders, renderer) {
       for (let s = 6; s < l - 4; s += 10) {
         const t = s / l, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
         const [wx, wz] = towards(x, z, block.cx, block.cz, 3.5);
-        trees.push({ x: wx, z: wz, s: rand(0.9, 1.3), t: 0 });
+        trees.push({ x: wx, z: wz, s: rand(0.9, 1.3), t: 0, k: 'lake' });
       }
     }
     pois.landmarks.push({ name: block.lakeName || 'Lake', x: block.cx, z: block.cz });
@@ -839,10 +840,10 @@ export function buildCity(scene, layout, colliders, renderer) {
       if (lot.road && rng() < 0.18) {
         const w = Math.min(10, lot.maxX - lot.minX - 4);
         building({ minX: (lot.minX + lot.maxX) / 2 - w / 2, maxX: (lot.minX + lot.maxX) / 2 + w / 2, minZ: lot.maxZ - 12, maxZ: lot.maxZ - 3, face: 's' }, { style: 'plaster', floors: rng() < 0.7 ? 1 : 2, tint: pick(PASTELS), block });
-        for (let k = 0; k < 4; k++) treeAt(lot.minX + rand(1, 6), lot.maxZ - rand(2, 14), rand(0.8, 1.2), 0);
+        for (let k = 0; k < 4; k++) treeAt(lot.minX + rand(1, 6), lot.maxZ - rand(2, 14), rand(0.8, 1.2), 0, { k: 'rural' });
       } else if (rng() < 0.35) {
         // A line of trees along the field boundary.
-        for (let x = lot.minX + 3; x < lot.maxX - 2; x += rand(6, 10)) treeAt(x, lot.minZ + 1.5, rand(0.8, 1.3), 0);
+        for (let x = lot.minX + 3; x < lot.maxX - 2; x += rand(6, 10)) treeAt(x, lot.minZ + 1.5, rand(0.8, 1.3), 0, { k: 'rural' });
       }
     });
     scatterInBlock(block, Math.min(40, Math.round(block.area / 6000)), 0.05, 8);
@@ -857,7 +858,7 @@ export function buildCity(scene, layout, colliders, renderer) {
       for (let s = 7 + rand(0, 4); s < k.len - 7; s += spacing + rand(-3, 3)) {
         const [x, z] = k.at(s);
         if (nearRail(x, z, 10)) continue;
-        trees.push({ x, z, s: rand(0.8, 1.3), t: rng() < 0.18 ? 1 : 0 });
+        trees.push({ x, z, s: rand(0.8, 1.3), t: rng() < 0.18 ? 1 : 0, k: 'avenue' });
       }
     });
   }
@@ -968,8 +969,10 @@ const BOXG = new THREE.BoxGeometry(1, 1, 1);
 const CHIMNEY = new THREE.CylinderGeometry(1, 1, 1, 12);
 const CONE6 = new THREE.ConeGeometry(1, 1, 6);
 
-// Trees are instanced per type and 320 m chunk, with a cheap canopy for distant chunks.
+// Trees: the Blender species (trees.js) when trees.glb loaded, else these older procedural ones,
+// instanced per type and 320 m chunk, with a cheap canopy for distant chunks.
 function buildInstancedTrees(group, trees, colliders) {
+  if (treesLoaded()) return buildTrees(group, trees, colliders, CHUNK);
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.4, 1, 6);
   trunkGeo.translate(0, 0.5, 0);
   const trunkMat = withAO(new THREE.MeshStandardMaterial({ color: 0x5a4636, roughness: 1 }));
