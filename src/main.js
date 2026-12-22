@@ -16,7 +16,11 @@ import { Police } from './systems/police.js';
 import { Environment } from './systems/environment.js';
 import { Traffic } from './entities/traffic.js';
 import { loadPackVehicles } from './entities/packVehicles.js';
+import { loadVehicleParts } from './entities/vehicleParts.js';
+import { loadPeople } from './entities/human.js';
 import { loadProps, PropField } from './world/props.js';
+import { loadTrees } from './world/trees.js';
+import { loadKit, KitField } from './world/kit.js';
 import { loadPhotos } from './world/textures.js';
 import { LiveWeather, describe } from './systems/liveWeather.js';
 import { StreetLife } from './entities/pedestrians.js';
@@ -67,8 +71,16 @@ THREE.ShaderChunk.envmap_physical_pars_fragment = THREE.ShaderChunk.envmap_physi
 
 async function init() {
   // The traffic-cars pack (vehicle models) loads while the fonts do; it's needed before traffic.
-  const packLoad = loadPackVehicles();
+  // ?parts=0 keeps the primitive wheels and mirrors on the game's own vehicles (for comparisons).
+  const packLoad = Promise.all([loadPackVehicles(),
+    new URLSearchParams(location.search).get('parts') === '0' ? 0 : loadVehicleParts()]);
   const propsLoad = loadProps(), photosLoad = loadPhotos();
+  // ?trees=0 keeps the old procedural trees (for comparisons).
+  const treesLoad = new URLSearchParams(location.search).get('trees') === '0' ? Promise.resolve(0) : loadTrees();
+  // ?kit=0 leaves the buildings without their 3D facade pieces.
+  const kitLoad = new URLSearchParams(location.search).get('kit') === '0' ? Promise.resolve(0) : loadKit();
+  // ?people=0 keeps the old primitive people (for comparisons).
+  const peopleLoad = new URLSearchParams(location.search).get('people') === '0' ? Promise.resolve(0) : loadPeople();
   // Wait for the Kannada font so the canvas-painted signs render the script.
   try {
     await Promise.race([Promise.all(['26px "Noto Sans Kannada"', '40px "Oswald"', '800 40px "Baloo Tamma 2"', '40px "Anton"', '40px "Yellowtail"'].map((f) => document.fonts.load(f, 'ಕನ್ನಡ Aa'))),
@@ -110,9 +122,13 @@ async function init() {
   const layout = new Layout();
   const colliders = new Colliders();
   await photosLoad;
+  await treesLoad;
   const city = buildCity(scene, layout, colliders, renderer);
   await propsLoad;
+  await peopleLoad;
   const propField = new PropField(scene, city.props);
+  await kitLoad;
+  const kitField = new KitField(scene, city.kit);
   const metro = buildMetro(scene, layout, colliders);
   const signals = new Signals(scene, layout);
   await packLoad;
@@ -683,6 +699,7 @@ async function init() {
     city.update(dt, elapsed, camera);
     particles.update(dt, camera, renderer);
     propField.update(dt, camera);
+    kitField.update(camera);
     env.update(dt, world.focus, player, police);
     missions.busy = metroRide.active || rides.active;
     missions.update(dt, input, player);
@@ -758,7 +775,7 @@ async function init() {
   tick();
   // Debug/test hook: advance the simulation without rendering.
   const step = (n = 1, dt = 1 / 60) => { for (let k = 0; k < n; k++) update(dt); };
-  window.__game = { audio, city, story, metroRide, rides, autoDuty, gangs, pickups, particles, metro, scene, player, traffic, layout, renderer, camera, rig, missions, hud, streetLife, free, input, step, police, env, signals, world, aoUniforms, blobs, halos, get composer() { return getComposer(); } };
+  window.__game = { audio, city, kitField, story, metroRide, rides, autoDuty, gangs, pickups, particles, metro, scene, player, traffic, layout, renderer, camera, rig, missions, hud, streetLife, free, input, step, police, env, signals, world, aoUniforms, blobs, halos, get composer() { return getComposer(); } };
 }
 
 // Vehicle-vehicle collisions for free/player/police vehicles against everything else.

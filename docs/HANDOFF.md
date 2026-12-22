@@ -61,6 +61,9 @@ settings) selects the phone detail level.
 | `src/entities/vehicle.js` | **Vehicle physics** (San Andreas-style handling table), damage, fire, visuals |
 | `src/entities/vehicleModels.js`, `carBodies.js`, `liveries.js` | Vehicle types (`VEHICLE_TYPES`), builders, real Indian car models (`CAR_MODELS`, `TYPE_MODELS`), liveries |
 | `src/entities/packVehicles.js` | The traffic-cars pack (`public/models/traffic-cars.glb`, built by `tools/models/prepare_traffic_cars.py`): `PACK_TYPES` maps each pack vehicle to a game type, `PACK_SHARE` how often a type uses the pack; each vehicle is baked at load into one skinned mesh (wheel bones) with one atlas material |
+| `src/world/trees.js` | The Blender trees (`public/models/trees.glb`, built by `tools/models/build_trees.py`): species choice per placement, static far instancing per chunk, dynamic near instancing |
+| `src/world/kit.js` | The building kit (`public/models/building-kit.glb`, `tools/models/build_kit.py`): `KitStore` of every building, `generate` (pieces from the facade layout), `KitField` (instanced, nearest buildings) |
+| `src/entities/vehicleParts.js` | Wheels and wing mirrors for the game's own vehicles (`public/models/vehicle-parts.glb`, `tools/models/build_vehicle_parts.py`): `part` (light `_lo` versions on lite, mirrored copies for the -x side), `tyre` (bead moved to the rim size); `vehicleModels.js` `VB.wheel` and `RIMS` use them |
 | `src/world/props.js` | Poly Haven street props (`public/models/street-props.glb`, `tools/models/prepare_polyhaven.py`); `city.js` `streetProps()` lays them out, one instanced mesh per kind holds the nearest |
 | `src/entities/traffic.js` | **AI traffic** (kinematic lane-following, junction reservation, contacts and crashes) |
 | `src/entities/player.js`, `pedestrians.js`, `human.js`, `gangs.js` | Player, street life, people, rowdies |
@@ -150,6 +153,83 @@ settings) selects the phone detail level.
    - Story: Acts II and III (10 missions). Act III is played as Vinay.
    - Live weather from Open-Meteo.
 
+7. **Models in Blender (done, branch `claude/wonderful-sagan-9jmtgh`):** "use
+   Blender to improve all character models", then "trees, the building kit and vehicles". Step 1 is done: `tools/models/build_people.py`
+   (Blender 5.3 as the `bpy` Python module) models men's and women's bodies with faces, hands and
+   feet, plus outfit pieces (hair, beard, moustache, saree with pallu, lungi, kurta, collar, cuffs,
+   trouser bottoms, belt, shoes, chappals, helmet, police cap, backpack, lathi, bangles, earrings,
+   bindi, jasmine, badge, name tag). It exports `public/models/people.glb`. Every piece is skinned
+   with blended weights to the same 13 bones as `human.js`, and the rest rotations are identity, so
+   the existing poses work unchanged. Each face's colour region is stored in TEXCOORD_0
+   (u = region + 0.5, v = shade), so the game colours outfits itself. There is an `_lod` version of
+   each big piece. Previews: `docs/people.png`, `docs/people-faces.png` (`--preview <folder>`
+   renders them with Cycles). **Step 2 (done):** `human.js` `loadPeople()` (awaited in `main.js`
+   before anything makes a person) reads the GLB; `createHuman` picks pieces for the outfit,
+   merges them into one geometry shared by everyone with the same pieces (cached and never disposed;
+   `geometry.dispose` is a no-op), and gives each person a palette, a `personMaterial` and a
+   `THREE.LOD` of two SkinnedMeshes (full pieces under 14 m, `_lod` pieces beyond) on one skeleton.
+   Female bodies have their own bone offsets (hips at 0.874); seated poses use the male hip height.
+   `?people=0` keeps the old primitive people. `disposeHuman(h)` frees one person.
+   `tools/headless/people-shots.mjs`: crowd shots, a row of pedestrians close up, and render stats.
+   Majestic, old vs new: 598 vs 563 draws, 0.68 vs 0.70 M triangles, heap 747 vs 703 MB.
+   **Trees (done):** `tools/models/build_trees.py` grows eight species in Blender (rain tree,
+   gulmohar, pink trumpet `tabebuia`, coconut `palm`, `ashoka` (the columnar mast tree), `banyan`
+   with aerial roots, `eucalyptus`, `jacaranda`): a trunk and levels of branches as bark tubes, and
+   leaf cards filling a canopy shell round the twig ends, with normals pointing out of the canopy.
+   Each species is one mesh (wood and leaves) in three versions (full, `_lod`, `_far`), exported to
+   `public/models/trees.glb`, all mapped into one atlas painted at start-up (`textures.js`
+   `treeAtlas`: leaf clusters, a palm frond, bark); colours are vertex colours. `src/world/trees.js`
+   loads it (`loadTrees`, awaited in `main.js` before `buildCity`) and draws it (`buildTrees`,
+   called from `city.js` `buildInstancedTrees`): static instanced meshes per species per 320 m chunk
+   with the `_far` version, and for the chunks near the camera, dynamic instanced meshes per species
+   and version refilled every 4 m of camera movement (full detail within 80 m, 40 m on lite; `_lod`
+   to 200 m, 130 m on lite). The species is picked from the placement's `k` (avenue, park, rural,
+   lake, the block's zone; `t: 2` front-yard trees; `t: 1` is always gulmohar) and a hash of its
+   position, so the city's random sequence and layout are unchanged. `?trees=0` keeps the old
+   procedural trees. `tools/headless/tree-shots.mjs`: Cubbon, Lalbagh, an avenue, Ulsoor, the
+   countryside and a view over the city, with stats. Lite, old vs new: Cubbon 425 vs 479 draws,
+   0.46 vs 0.44 M triangles; avenue 358 vs 400, 0.53 vs 0.48 M; over the city 598 vs 637, 0.61 vs
+   0.52 M; render times within noise. Previews: `docs/trees.png`, `docs/trees-ingame.png`.
+   **Building kit (done):** `tools/models/build_kit.py` models 13 low-poly facade pieces (chajja
+   sunshade, sill, two box window grilles, split AC unit on brackets, balcony slab and its MS
+   railing, tarpaulin and corrugated-tin shop awnings, glass-tower mullion fin, drain pipe, DTH dish,
+   heritage cornice) and one 1024x512 atlas, embedded in `public/models/building-kit.glb`. The
+   atlas's grilles, railing, AC front and side, tin and tarpaulin are Cycles renders of high-poly
+   models (bars, rings, the AC's fan grille and louvres, a corrugated sheet, a wrinkled sheet); the
+   rest is painted. Tintable parts are near-white and coloured per instance. `src/world/kit.js`:
+   `city.js` `building()` records every building in a `KitStore` (14 floats each; the city has
+   ~136k buildings); `KitField` (made in `main.js` after `loadKit`) keeps one instanced mesh per
+   piece for the buildings within 140 m (70 m on lite, none on min), refilled every 6 m of camera
+   movement. The pieces for a building come from where its facade texture paints the windows
+   (`generate`: bays = round(2w/7) per front, 3.2 m floors, glass columns = 2 round(w/4), shop
+   fronts = round(w/4)) and a hash of its position. Front faces only, except fins on all four
+   faces of glass towers; dishes all face roughly south. `?kit=0` turns it off.
+   `tools/headless/kit-shots.mjs`: full detail, old vs new: plaster street 539 vs 550 draws, 0.86
+   vs 0.92 M triangles (~5,700 pieces); apartments 504 vs 513, 0.78 vs 0.84 M; lite +3-12 draws and
+   +11-38 k triangles. Render times within noise. Previews: `docs/kit.png`, `docs/kit-ingame.png`.
+   **Vehicles (done):** `tools/models/build_vehicle_parts.py` models wheels and wing mirrors for
+   the game's own vehicles into `public/models/vehicle-parts.glb` (no textures; vertex colours
+   carry baked shading, which `MeshBuilder.addGeometry` multiplies in for geometry flagged
+   `userData.tint`). A car tyre (rounded shoulders, bulging sidewall) and a two-wheeler tyre, and
+   eight rims, each split into `_metal` (tinted per vehicle), `_dark` and, for alloys and cast
+   wheels, `_disc` (brake disc): `alloy5`, `alloy10`, `offroad` (Thar), `steel` (slotted cover:
+   cabs, vans, Bolero, ambulance, tempo), `truck` (deep dish, nuts, hub cap: buses, lorries),
+   `auto`, `cast` (scooters, sports bikes) and `wire` (the Bullet); a brake `caliper` (on the
+   steering bone, so it doesn't spin) and `mirror_body`/`mirror_glass`. Every wheel part has a
+   lighter `_lo` version for lite (fewer segments, no discs or calipers, plain spokes).
+   `src/entities/vehicleParts.js` loads it (with the pack, before traffic); `VB.wheel` in
+   `vehicleModels.js` builds wheels from it when it's loaded (`opts.rim`, `RIMS`), facing away from
+   the centre line (mirrored copies for -x), with the tyre's bead moved to the rim size. Cars also
+   get the new mirrors and spare wheel; the SUV arch cladding is now a band round the arch (the old
+   full disc hid the recessed rims). `?parts=0` keeps the primitive wheels. The traffic-cars pack is
+   unchanged: its visible two-wheelers are ~2.5-3 k triangles, heavier than ours but few on screen,
+   and changing it would mean a Blender round trip of a CC-BY file whose loader depends on its node
+   names, extras and texture order. `tools/headless/traffic-stats.mjs` (170 vehicles after a
+   minute): the game's own vehicles average 2,634 vs 2,392 triangles on lite (+10%) and 3,036 vs
+   2,361 on full (+29%, ~90 k over the traffic); draw calls per vehicle unchanged. Previews:
+   `docs/vehicle-parts.png`, `docs/vehicle-parts-ingame.png`; `vehicle-shots.mjs` now adds a low
+   look at the kerb-side wheels and the procedural taxi, auto, bikes, scooter, lorry and tempo.
+
 ## 7. Testing (headless)
 
 The game is tested in headless Chromium with software WebGL (SwiftShader), driven through
@@ -173,7 +253,11 @@ The game is tested in headless Chromium with software WebGL (SwiftShader), drive
 | `bus-ride.mjs`, `auto-hail.mjs` | Take a BMTC bus; wave down autos at several roadsides and ride |
 | `police-nav.mjs` | 8 Hoysalas route to a standing player; compares against the old physics in `oldstep.json` |
 | `views.mjs` | Screenshots from fixed lat/lon camera positions (`VIEWS=kbs_aerial,cubbon_aerial,...`) |
-| `landmark-shots.mjs`, `vehicle-shots.mjs` | Close-ups of every landmark / every car model and type |
+| `landmark-shots.mjs`, `vehicle-shots.mjs` | Close-ups of every landmark / every car model and type (front, rear, a low look at the kerb-side wheels; `PARTS=0` for the primitive wheels, `NOCENSUS=1`, `DETAIL=full`) |
+| `traffic-stats.mjs` | Fills the streets for a minute: triangles of the game's own vehicles and the pack's, then the street both ways with draws, triangles, render ms (`PARTS=0`, `DETAIL=full`) |
+| `tree-shots.mjs` | Trees in parks, on an avenue, by a lake, in the countryside, over the city; draws, triangles, render ms (`TREES=0` for the old trees, `DETAIL=full`, `ONLY=cubbon,avenue`) |
+| `kit-shots.mjs` | Facades of each style and a street with the building kit; draws, triangles, render ms, pieces drawn (`KIT=0` without it) |
+| `people-shots.mjs` | Crowd shots, a close row of pedestrians, the player; draws, triangles, render ms (`PEOPLE=0` for the old people) |
 | `load-probe.mjs`, `load-cpu-profile.mjs` | Load time, heap, geometry counts; CPU profile of the load |
 
 Latest results (v0.11.0): 2 game minutes at rush hour, share of nearby traffic stopped for
@@ -211,7 +295,16 @@ lock, 0–100 km/h 5.3 s, 26.7 m from 100 km/h.
 7. **Undecided:** WebGPU renderer (benchmarked ~2× CPU cost on the WebGL2 fallback; needs the
    owner's decision).
 8. When ready: open a PR from `claude/clever-carson-z0m3zn` to `main`.
-9. Poly Haven has no character models (its only creature is a rat), so people are still procedural.
+9. People come from `public/models/people.glb` and trees from `public/models/trees.glb` (history
+   item 7); each falls back to the old procedural models if its file fails to load. The trees add
+   ~40-60 draw calls (one static mesh per species per chunk); a shared far-away mesh for the
+   broadleaf species, tinted per instance, would bring that back down. The building kit
+   (`public/models/building-kit.glb`) is skipped if it fails to load. It dresses front faces
+   only. No `heritage` buildings come out of `building()` in the current map (only `buildGov` asks
+   for them), so the kit's cornices only show if that changes. The vehicle parts
+   (`public/models/vehicle-parts.glb`) fall back to the primitive wheels if they fail to load.
+   Vehicles have no LOD: a far version of each built with the `_lo` parts (or the old wheels) and
+   swapped beyond ~60 m would win back most of the +29% wheel triangles on full detail.
 
 ## 9. Prompt to start a new session
 

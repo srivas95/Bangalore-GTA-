@@ -57,7 +57,7 @@ export function withAO(mat) {
   return mat;
 }
 
-// Paint the top-down shading map. shapes: { boxes: colliders.all, trees: [{x, z, s}], strips: [{pts, width, alpha}] }.
+// Paint the top-down shading map. shapes: { boxes: colliders.all, trees: [{x, z, s, shade?}], strips: [{pts, width, alpha}] }.
 // mpp = metres per pixel (raised if need be so the map fits in a 4096 texture, which every GPU takes).
 // Rasterised straight into a byte array: a canvas path of a quarter of a million rectangles took
 // tens of seconds to fill on a slow machine.
@@ -125,7 +125,7 @@ export function bakeAO(world, { boxes = [], trees = [], strips = [] }, mpp = 2.5
       disc(ex, ez, r);
     });
   }
-  shade(0.35, () => { for (const t of trees) disc(t.x, t.z, 2.8 * t.s); });
+  shade(0.35, () => { for (const t of trees) disc(t.x, t.z, 2.8 * t.s * (t.shade || 1)); });
   const low = boxes.filter((b) => b.y0 <= 1); // raised boxes: traffic passes underneath
   shade(0.55, () => { for (const b of low) if (b.tag === 'wall' || b.tag === 'pier') box(b, 0.9); });
   shade(0.8, () => { for (const b of low) if ((b.tag === 'building' || b.tag === 'plinth') && b.h < 12) box(b, 2.0); });
