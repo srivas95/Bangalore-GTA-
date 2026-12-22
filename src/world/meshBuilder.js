@@ -116,6 +116,8 @@ export class MeshBuilder {
     }
     const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
     const col = color instanceof THREE.Color ? color.clone() : new THREE.Color(color ?? 0xffffff);
+    // Geometry flagged userData.tint carries baked shading in its colours: multiply it in.
+    const tint = geo.userData.tint ? g.attributes.color : null;
     _m3.getNormalMatrix(matrix);
     const f = this.ref && this.ref.xf;
     for (let k = 0; k < p.count; k++) {
@@ -130,7 +132,8 @@ export class MeshBuilder {
       }
       if (uv) this.uv.push(uv.getX(k), uv.getY(k));
       else this.uv.push(0, 0);
-      this.col.push(col.r, col.g, col.b);
+      if (tint) this.col.push(col.r * tint.getX(k), col.g * tint.getY(k), col.b * tint.getZ(k));
+      else this.col.push(col.r, col.g, col.b);
       if (this.usePbr) this.pbrArr.push(this.pbr[0], this.pbr[1], this.pbr[2]);
       if (this.useSkin) this.boneArr.push(this.bone);
     }

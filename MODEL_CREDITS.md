@@ -2,9 +2,11 @@
 
 Almost everything in the game is generated in code. These are the exceptions.
 
-(The people in `public/models/people.glb`, the trees in `public/models/trees.glb` and the building
-kit in `public/models/building-kit.glb` are the game's own, modelled by `tools/models/build_people.py`,
-`build_trees.py` and `build_kit.py` in Blender. They need no credit.)
+(The people in `public/models/people.glb`, the trees in `public/models/trees.glb`, the building
+kit in `public/models/building-kit.glb` and the wheels and wing mirrors in
+`public/models/vehicle-parts.glb` are the game's own, modelled by `tools/models/build_people.py`,
+`build_trees.py`, `build_kit.py` and `build_vehicle_parts.py` in Blender. They need no credit. The
+wheels go only on the game's own vehicles; the traffic-cars pack below is unchanged.)
 
 ## Vehicles
 

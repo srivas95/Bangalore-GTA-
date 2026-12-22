@@ -16,6 +16,7 @@ import { Police } from './systems/police.js';
 import { Environment } from './systems/environment.js';
 import { Traffic } from './entities/traffic.js';
 import { loadPackVehicles } from './entities/packVehicles.js';
+import { loadVehicleParts } from './entities/vehicleParts.js';
 import { loadPeople } from './entities/human.js';
 import { loadProps, PropField } from './world/props.js';
 import { loadTrees } from './world/trees.js';
@@ -70,7 +71,9 @@ THREE.ShaderChunk.envmap_physical_pars_fragment = THREE.ShaderChunk.envmap_physi
 
 async function init() {
   // The traffic-cars pack (vehicle models) loads while the fonts do; it's needed before traffic.
-  const packLoad = loadPackVehicles();
+  // ?parts=0 keeps the primitive wheels and mirrors on the game's own vehicles (for comparisons).
+  const packLoad = Promise.all([loadPackVehicles(),
+    new URLSearchParams(location.search).get('parts') === '0' ? 0 : loadVehicleParts()]);
   const propsLoad = loadProps(), photosLoad = loadPhotos();
   // ?trees=0 keeps the old procedural trees (for comparisons).
   const treesLoad = new URLSearchParams(location.search).get('trees') === '0' ? Promise.resolve(0) : loadTrees();

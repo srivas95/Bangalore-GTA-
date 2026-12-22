@@ -9,6 +9,8 @@ import { textTexture } from '../world/textures.js';
 import { decalAtlas, decalUV, BUS_LIVERIES, pickBusLivery, KSRTC_LIVERIES } from './liveries.js';
 import { CAR_MODELS, TYPE_MODELS, buildCarShell } from './carBodies.js';
 import { packTemplates, buildPackModel, PACK_SHARE } from './packVehicles.js';
+import { partsLoaded, part, tyre } from './vehicleParts.js';
+import { DETAIL } from '../world/detail.js';
 
 // horn: profile key in systems/audio.js. stall: water depth (m) that floods the engine.
 export const VEHICLE_TYPES = {
@@ -47,6 +49,20 @@ export const VEHICLE_TYPES = {
 const P = {
   paint: [0.3, 0.5, 0], matte: [0.85, 0.05, 0], plastic: [0.55, 0, 0], glass: [0.04, 0.95, 0],
   chrome: [0.18, 1, 0], rubber: [0.92, 0, 0], head: [0.2, 0, 1.2], tail: [0.3, 0, 0.7], cloth: [0.95, 0, 0],
+  shade: [0.8, 0.2, 0], disc: [0.38, 0.9, 0],
+};
+
+// Wheel rims from vehicle-parts.glb: finish of the metal face, the bead (rim size as a fraction of
+// the tyre; otherwise the wheel's hub option), two-wheeler tyre, brake caliper.
+const RIMS = {
+  alloy5: { pbr: [0.3, 0.85, 0], caliper: true },
+  alloy10: { pbr: [0.3, 0.85, 0], caliper: true },
+  offroad: { pbr: [0.5, 0.5, 0], caliper: true },
+  steel: { pbr: [0.42, 0.4, 0] },
+  truck: { pbr: [0.5, 0.45, 0] },
+  auto: { pbr: [0.55, 0.35, 0] },
+  cast: { pbr: [0.35, 0.7, 0], moto: true, bead: 0.6 },
+  wire: { pbr: [0.2, 1, 0], moto: true, bead: 0.72 },
 };
 
 export const vehicleMaterial = makePbrMaterial({ envMapIntensity: 1.15 });
@@ -74,6 +90,7 @@ class VB {
     put(this.b, geo, x, y, z, color, ry, sx, sy, sz, rx, rz);
   }
   // Wheel with tyre and hub. steer: front wheel on a steering bone. extra(boneIndex) adds parts that steer with it.
+  // opts: rim (a RIMS style), hubColor, hub (the rim's size as a fraction of the tyre's).
   wheel(x, y, z, r, w, steer, opts = {}) {
     let parent = this.bones[0], steerIdx = -1;
     if (steer) {
@@ -84,13 +101,28 @@ class VB {
     if (steer) spin.position.set(0, 0, 0); else spin.position.set(x, y, z);
     parent.add(spin); this.bones.push(spin);
     const spinIdx = this.bones.length - 1;
-    const tyre = new THREE.CylinderGeometry(r, r, w, 16); tyre.rotateZ(Math.PI / 2);
-    this.add(tyre, P.rubber, 0x161616, x, y, z, 1, 1, 1, 0, 0, 0, spinIdx);
+    this.wheels.push({ steerIdx, spinIdx, r });
+    const rim = partsLoaded() && RIMS[opts.rim || 'truck'];
+    if (rim) {
+      // Blender parts (vehicleParts.js): the outer face looks away from the vehicle's centre line.
+      const style = opts.rim || 'truck', m = x < 0;
+      const bead = rim.bead || opts.hub || 0.58, R = r * bead;
+      this.add(tyre(rim.moto ? 'tyre_moto' : 'tyre', bead, m), P.rubber, 0x1c1c1c, x, y, z, w, r, r, 0, 0, 0, spinIdx);
+      this.add(part(`${style}_metal`, m), rim.pbr, opts.hubColor ?? 0xb0b4b8, x, y, z, w, R, R, 0, 0, 0, spinIdx);
+      const dark = part(`${style}_dark`, m), disc = part(`${style}_disc`, m);
+      if (dark) this.add(dark, P.shade, 0x2c2c2e, x, y, z, w, R, R, 0, 0, 0, spinIdx);
+      // Phones get no brake discs or calipers (vehicle-parts.glb has no light versions of them).
+      if (disc && !DETAIL.lite) this.add(disc, P.disc, 0x8c8e92, x, y, z, w, R, R, 0, 0, 0, spinIdx);
+      // The caliper stays put while the wheel spins (it steers with a front wheel).
+      if (rim.caliper && !DETAIL.lite) this.add(part('caliper', m), P.plastic, 0x3c3e42, x, y, z, w, R, R, 0, 0, 0, steerIdx >= 0 ? steerIdx : 0);
+      return steerIdx;
+    }
+    const tg = new THREE.CylinderGeometry(r, r, w, 16); tg.rotateZ(Math.PI / 2);
+    this.add(tg, P.rubber, 0x161616, x, y, z, 1, 1, 1, 0, 0, 0, spinIdx);
     const hub = new THREE.CylinderGeometry(r * (opts.hub || 0.58), r * (opts.hub || 0.58), w + 0.02, 10); hub.rotateZ(Math.PI / 2);
     this.add(hub, P.chrome, opts.hubColor ?? 0xb0b4b8, x, y, z, 1, 1, 1, 0, 0, 0, spinIdx);
     // Spokes make rotation visible.
     for (let k = 0; k < 4; k++) this.add(G.box, P.matte, 0x3a3a3a, x, y, z, w + 0.03, r * 1.05, 0.03, (k / 4) * Math.PI, 0, 0, spinIdx);
-    this.wheels.push({ steerIdx, spinIdx, r });
     return steerIdx;
   }
   // Decal from the livery atlas. Faces: L (+x side), R (-x side), F (front), B (back), T (top, reads from the front).
@@ -240,7 +272,12 @@ function buildCar(type, r, opts, base = VEHICLE_TYPES[type]) {
     else if (m.style === 'hatch') v.add(G.box, P.tail, 0xc81010, s * hw(zr + 0.1) * 0.78, yTail - 0.02, zr + 0.08, 0.2, 0.22, 0.12);
     else v.add(G.box, P.tail, 0xc81010, s * hw(zr + 0.1) * 0.82, yTail + 0.1, zr + 0.06, 0.16, 0.36, 0.1);
     // Mirrors.
-    v.add(G.box, P.paint, police || m.blackPillars ? 0x111111 : colour, s * (hw(zWs - 0.12) + 0.09), m.belt + 0.08, zWs - 0.12, 0.16, 0.1, 0.12);
+    const mirrorCol = police || m.blackPillars ? 0x111111 : colour;
+    if (partsLoaded()) {
+      const mx = s * (hw(zWs - 0.12) - 0.01);
+      v.add(part('mirror_body', s < 0), P.paint, mirrorCol, mx, m.belt + 0.05, zWs - 0.12, 0.9, 0.9, 0.9);
+      v.add(part('mirror_glass', s < 0), P.glass, 0x1a2228, mx, m.belt + 0.05, zWs - 0.12, 0.9, 0.9, 0.9);
+    } else v.add(G.box, P.paint, mirrorCol, s * (hw(zWs - 0.12) + 0.09), m.belt + 0.08, zWs - 0.12, 0.16, 0.1, 0.12);
     // Door shut lines and handles.
     const doors = m.twoDoor ? [zWs - 0.05, zWs - 1.2] : m.style === 'hatch' && m.L < 3.6 ? [zWs - 0.05, zWs - 1.05] : [zWs - 0.05, zWs - 1.0, zWs - 1.85];
     for (const dz of doors) {
@@ -251,11 +288,20 @@ function buildCar(type, r, opts, base = VEHICLE_TYPES[type]) {
     // SUV cladding over the arches and along the sills.
     if (m.cladding) {
       v.add(G.box, P.plastic, 0x1a1a1a, s * (hw(0) + 0.005), 0.36, (zFA + zRA) / 2, 0.02, 0.1, zFA - zRA - prof.archR * 2);
-      for (const zc of [zFA, zRA]) v.add(G.cyl, P.plastic, 0x1a1a1a, s * (hw(zc) - 0.03), m.wr, zc, prof.archR + 0.05, 0.08, prof.archR + 0.05, 0, Math.PI / 2);
+      for (const zc of [zFA, zRA]) {
+        // A band round the top of the arch (the old full disc would hide the recessed rims).
+        if (partsLoaded()) v.add(new THREE.RingGeometry(prof.archR - 0.02, prof.archR + 0.08, 10, 1, 0, Math.PI).rotateY(s * Math.PI / 2), P.plastic, 0x1a1a1a, s * (hw(zc) + 0.006), m.wr, zc);
+        else v.add(G.cyl, P.plastic, 0x1a1a1a, s * (hw(zc) - 0.03), m.wr, zc, prof.archR + 0.05, 0.08, prof.archR + 0.05, 0, Math.PI / 2);
+      }
     }
     if (m.rails) v.add(G.box, P.chrome, 0x2a2a2a, s * (hw(0) * m.taper * 0.92), roofY + 0.04, (prof.zRoofEnd + prof.zWsTop) / 2, 0.04, 0.05, (prof.zWsTop - prof.zRoofEnd) * 0.9);
   }
-  if (m.spare) { // spare wheel on the tailgate
+  if (m.spare && partsLoaded()) { // spare wheel on the tailgate, its face to the rear
+    const R = m.wr * 0.95, sr = key === 'thar' ? 'offroad' : 'steel', a = Math.PI / 2;
+    v.add(tyre('tyre', 0.62), P.rubber, 0x1c1c1c, 0, 0.8, zr - 0.1, 0.2, R, R, 0, 0, a);
+    v.add(part(`${sr}_metal`), RIMS[sr].pbr, key === 'thar' ? 0x2a2c2e : 0x8a8e92, 0, 0.8, zr - 0.1, 0.2, R * 0.62, R * 0.62, 0, 0, a);
+    v.add(part(`${sr}_dark`), P.shade, 0x2c2c2e, 0, 0.8, zr - 0.1, 0.2, R * 0.62, R * 0.62, 0, 0, a);
+  } else if (m.spare) {
     v.add(G.cyl, P.rubber, 0x161616, 0, 0.8, zr - 0.1, m.wr * 0.95, 0.2, m.wr * 0.95, Math.PI / 2);
     v.add(G.cyl, P.chrome, 0x2a2a2a, 0, 0.8, zr - 0.2, m.wr * 0.55, 0.02, m.wr * 0.55, Math.PI / 2);
   }
@@ -276,7 +322,9 @@ function buildCar(type, r, opts, base = VEHICLE_TYPES[type]) {
   }
   // Wheels: alloys on newer cars, steel with covers on taxis and Boleros.
   const ww = m.W > 1.75 ? 0.23 : 0.2;
-  const hub = { hub: 0.62, hubColor: taxi || key === 'bolero' || type === 'van' ? 0x8a8e92 : key === 'thar' ? 0x2a2c2e : 0xc8ccd0 };
+  const steel = taxi || key === 'bolero' || type === 'van';
+  const rim = steel ? 'steel' : key === 'thar' ? 'offroad' : m.W > 1.78 ? 'alloy10' : 'alloy5';
+  const hub = { hub: 0.62, hubColor: steel ? 0x8a8e92 : key === 'thar' ? 0x2a2c2e : 0xc8ccd0, rim };
   for (const zc of [zFA, zRA]) {
     const x = hw(zc) - ww / 2 + 0.01;
     v.wheel(x, m.wr, zc, m.wr, ww, zc === zFA, hub); v.wheel(-x, m.wr, zc, m.wr, ww, zc === zFA, hub);
@@ -328,9 +376,10 @@ function buildAuto(type, r, opts) {
   v.add(G.box, P.tail, 0xc81010, -0.45, 0.6, goods ? -1.47 : -1.22, 0.12, 0.08, 0.03);
   plate(v, goods ? -1.48 : -1.23, 0.42, true, 0.4, -1);
   const fz = goods ? 1.3 : 0.95, rz = goods ? -0.85 : -0.8;
-  const s = v.wheel(0, 0.22, fz, 0.22, 0.12, true);
+  const aw = { rim: 'auto', hubColor: 0x55595d };
+  const s = v.wheel(0, 0.22, fz, 0.22, 0.12, true, aw);
   v.add(G.cyl, P.chrome, 0x999999, 0, 1.15, fz - 0.19, 0.02, 0.6, 0.02, 0, Math.PI / 2, 0, s); // handlebar steers
-  v.wheel(0.6, 0.22, rz, 0.22, 0.14, false); v.wheel(-0.6, 0.22, rz, 0.22, 0.14, false);
+  v.wheel(0.6, 0.22, rz, 0.22, 0.14, false, aw); v.wheel(-0.6, 0.22, rz, 0.22, 0.14, false, aw);
   return v.finish(spec, { driverSeat: [0, 0.98, goods ? 0.75 : 0.38] });
 }
 
@@ -358,7 +407,7 @@ function buildEScooter(r, opts) {
   v.add(G.box, P.tail, 0xd01010, 0, 0.66, -0.9, 0.26, 0.025, 0.03); // LED tail strip
   plate(v, -0.9, 0.46, false, 0.22, -1);
   v.add(G.box, P.matte, 0x3a3c3e, 0.11, 0.27, -0.44, 0.04, 0.06, 0.36); // swing arm to the hub motor
-  const s = v.wheel(0, 0.25, 0.66, 0.25, 0.1, true, { hub: 0.62, hubColor: 0x222426 });
+  const s = v.wheel(0, 0.25, 0.66, 0.25, 0.1, true, { hub: 0.62, hubColor: 0x222426, rim: 'cast' });
   // Front apron, mudguard, single-sided fork, handlebar, dash and lamp all steer.
   // (The apron is raked back and narrows towards the bars.)
   v.add(tapered(0.36, 0.78, 0.2, 0.62, 0.9, -0.16), P.paint, colour, 0, 0.75, 0.5, 1, 1, 1, 0, 0, 0, s);
@@ -371,7 +420,7 @@ function buildEScooter(r, opts) {
   else if (key === 'ather') v.add(G.box, P.head, 0xfff8e0, 0, 1.05, 0.46, 0.18, 0.045, 0.03, 0, 0, 0, s);
   else v.add(G.cyl, P.head, 0xfff8e0, 0, 1.03, 0.47, 0.07, 0.03, 0.07, Math.PI / 2, 0, 0, s);
   for (const x of [-0.22, 0.22]) v.add(G.box, P.glass, 0x333a40, x, 1.32, 0.34, 0.06, 0.04, 0.01, 0, 0, 0, s); // mirrors
-  v.wheel(0, 0.25, -0.62, 0.25, 0.11, false, { hub: 0.62, hubColor: 0x222426 });
+  v.wheel(0, 0.25, -0.62, 0.25, 0.11, false, { hub: 0.62, hubColor: 0x222426, rim: 'cast' });
   return v.finish(spec, { color: colour, modelKey: key });
 }
 
@@ -390,12 +439,12 @@ function buildTwoWheeler(type, r, opts) {
     v.add(G.cyl, P.chrome, 0xd0d0d0, -0.2, 0.38, -0.45, 0.05, 0.9, 0.05, Math.PI / 2 - 0.15); // exhaust
     v.add(G.rbox, P.paint, colour, 0, 0.78, -0.78, 0.18, 0.06, 0.45); // rear mudguard
     v.add(G.box, P.tail, 0xc81010, 0, 0.8, -1.02, 0.12, 0.06, 0.04);
-    const s = v.wheel(0, 0.33, 0.7, 0.33, 0.1, true, { hub: 0.25 });
+    const s = v.wheel(0, 0.33, 0.7, 0.33, 0.1, true, { hub: 0.25, rim: 'wire' });
     v.add(G.cyl, P.chrome, 0xb0b0b0, 0.07, 0.75, 0.62, 0.02, 0.8, 0.02, -0.3, 0, 0, s);
     v.add(G.cyl, P.chrome, 0xb0b0b0, -0.07, 0.75, 0.62, 0.02, 0.8, 0.02, -0.3, 0, 0, s);
     v.add(G.cyl, P.chrome, 0x999999, 0, 1.12, 0.5, 0.018, 0.72, 0.018, 0, Math.PI / 2, 0, s);
     v.add(G.cyl, P.head, 0xfff8e0, 0, 1.0, 0.68, 0.09, 0.06, 0.09, Math.PI / 2, 0, 0, s);
-    v.wheel(0, 0.33, -0.72, 0.33, 0.13, false, { hub: 0.25 });
+    v.wheel(0, 0.33, -0.72, 0.33, 0.13, false, { hub: 0.25, rim: 'wire' });
     plate(v, -1.04, 0.66, false, 0.24, -1);
     return v.finish(spec, { color: colour });
   }
@@ -409,13 +458,13 @@ function buildTwoWheeler(type, r, opts) {
     v.add(G.box, P.matte, 0x111111, 0, 0.62, -0.2, 0.06, 0.08, 0.9, 0.35); // frame rail
     v.add(G.cyl, P.matte, 0x2a2a2a, 0.17, 0.5, -0.5, 0.07, 0.4, 0.07, Math.PI / 2 - 0.35); // exhaust can
     v.add(G.box, P.tail, 0xc81010, 0, 0.96, -0.98, 0.1, 0.04, 0.03);
-    const s = v.wheel(0, 0.32, 0.68, 0.32, 0.12, true, { hub: 0.4 });
+    const s = v.wheel(0, 0.32, 0.68, 0.32, 0.12, true, { hub: 0.4, rim: 'cast', hubColor: 0x2a2a2c });
     v.add(G.cyl, P.chrome, 0xc8a020, 0.07, 0.74, 0.6, 0.025, 0.8, 0.025, -0.38, 0, 0, s); // gold forks
     v.add(G.cyl, P.chrome, 0xc8a020, -0.07, 0.74, 0.6, 0.025, 0.8, 0.025, -0.38, 0, 0, s);
     v.add(tapered(0.3, 0.26, 0.3, 0.8, 0.7, 0.06), P.paint, colour, 0, 1.08, 0.58, 1, 1, 1, 0.4, 0, 0, s); // headlamp cowl
     v.add(G.box, P.head, 0xfff8e0, 0, 1.06, 0.73, 0.14, 0.06, 0.02, 0, 0, 0, s);
     v.add(G.cyl, P.matte, 0x111111, 0, 1.16, 0.46, 0.016, 0.66, 0.016, 0, Math.PI / 2, 0, s); // handlebar
-    v.wheel(0, 0.32, -0.7, 0.32, 0.16, false, { hub: 0.4 });
+    v.wheel(0, 0.32, -0.7, 0.32, 0.16, false, { hub: 0.4, rim: 'cast', hubColor: 0x2a2a2c });
     plate(v, -1.0, 0.82, false, 0.22, -1);
     return v.finish(spec, { color: colour });
   }
@@ -431,14 +480,14 @@ function buildTwoWheeler(type, r, opts) {
     v.add(G.rbox, P.plastic, boxCol, 0, 1.12, -0.62, 0.45, 0.42, 0.42);
     v.add(G.box, P.matte, 0x111111, 0, 0.88, -0.62, 0.3, 0.06, 0.3);
   }
-  const s = v.wheel(0, 0.24, 0.62, 0.24, 0.1, true, { hub: 0.5 });
+  const s = v.wheel(0, 0.24, 0.62, 0.24, 0.1, true, { hub: 0.5, rim: 'cast' });
   v.add(tapered(0.4, 0.95, 0.22, 0.7, 1, 0.08), P.paint, colour, 0, 0.72, 0.58, 1, 1, 1, 0, 0, 0, s); // front apron
   v.add(G.cyl, P.chrome, 0x999999, 0, 1.12, 0.62, 0.02, 0.62, 0.02, 0, Math.PI / 2, 0, s);
   v.add(G.rbox, P.paint, colour, 0, 1.12, 0.66, 0.3, 0.12, 0.16, 0, 0, 0, s);
   v.add(G.sphere, P.head, 0xfff8e0, 0, 1.08, 0.75, 0.07, 0.07, 0.04, 0, 0, 0, s);
   v.add(G.rbox, P.paint, colour, 0, 0.38, 0.62, 0.16, 0.12, 0.42, 0, 0, 0, s);
   for (const x of [-0.22, 0.22]) v.add(G.box, P.glass, 0x333a40, x, 1.32, 0.6, 0.06, 0.04, 0.01, 0, 0, 0, s); // mirrors
-  v.wheel(0, 0.24, -0.62, 0.24, 0.12, false, { hub: 0.5 });
+  v.wheel(0, 0.24, -0.62, 0.24, 0.12, false, { hub: 0.5, rim: 'cast' });
   return v.finish(spec, { color: colour });
 }
 
@@ -572,8 +621,9 @@ function buildAmbulance(r, opts) {
   const wr = 0.36, ww = 0.22, wz = zFront, wz2 = zFront - spec.wheelbase;
   for (const z of [wz, wz2]) for (const s of [-1, 1]) v.add(G.cyl, P.matte, 0x0c0c0c, s * (W / 2 + 0.004), wr, z, 0.44, 0.01, 0.44, 0, Math.PI / 2);
   const x = W / 2 - ww / 2 - 0.02;
-  v.wheel(x, wr, wz, wr, ww, true); v.wheel(-x, wr, wz, wr, ww, true);
-  v.wheel(x, wr, wz2, wr, ww, false); v.wheel(-x, wr, wz2, wr, ww, false);
+  const sw = { rim: 'steel', hubColor: 0xb8bcc0 };
+  v.wheel(x, wr, wz, wr, ww, true, sw); v.wheel(-x, wr, wz, wr, ww, true, sw);
+  v.wheel(x, wr, wz2, wr, ww, false, sw); v.wheel(-x, wr, wz2, wr, ww, false, sw);
   return v.finish(spec, { color: white, lightBar: { y: roof + 0.13, z: lbz, w: W * 0.3 } });
 }
 
@@ -611,8 +661,9 @@ function buildBus(type, r, opts) {
   if (school) { v.decal('school', W / 2 + 0.02, base + H * 0.42, 0, 2.6, 0.62, 'L'); v.decal('school', -W / 2 - 0.02, base + H * 0.42, 0, 2.6, 0.62, 'R'); v.decal('school', 0, base + H * 0.95, L / 2 + 0.03, 1.6, 0.38, 'F'); }
   const wr = tempo ? 0.38 : 0.5, ww = tempo ? 0.24 : 0.32;
   const wz = spec.wheelbase / 2 + (tempo ? 0.1 : 0.2), wz2 = -spec.wheelbase / 2 + (tempo ? 0.1 : 0.2);
-  v.wheel(W / 2 - 0.3, wr, wz, wr, ww, true); v.wheel(-W / 2 + 0.3, wr, wz, wr, ww, true);
-  v.wheel(W / 2 - 0.3, wr, wz2, wr, ww + 0.1, false); v.wheel(-W / 2 + 0.3, wr, wz2, wr, ww + 0.1, false);
+  const bw = tempo ? { rim: 'steel', hubColor: 0xb8bcc0 } : {};
+  v.wheel(W / 2 - 0.3, wr, wz, wr, ww, true, bw); v.wheel(-W / 2 + 0.3, wr, wz, wr, ww, true, bw);
+  v.wheel(W / 2 - 0.3, wr, wz2, wr, ww + 0.1, false, bw); v.wheel(-W / 2 + 0.3, wr, wz2, wr, ww + 0.1, false, bw);
   return v.finish(spec, { livery });
 }
 
