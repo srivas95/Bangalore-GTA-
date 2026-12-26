@@ -90,7 +90,7 @@ export class AutoDuty {
 
   stop(world, reason) {
     if (this.fare) this.abandon(world, reason || 'Off duty with a passenger aboard?');
-    for (const h of this.hailers) this.dropHailer(h);
+    for (const h of this.hailers.slice()) this.dropHailer(h);
     this.on = false;
     this.hud.mission(null);
     if (!reason) this.hud.say(`Off duty. ${this.trips} trip${this.trips === 1 ? '' : 's'}, ₹${Math.round(this.earned)} earned.`, 3);
