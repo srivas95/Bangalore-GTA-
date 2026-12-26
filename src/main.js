@@ -457,7 +457,8 @@ async function init() {
     player.dead = true;
   };
   world.hitByTrain = (t, nx = 1, nz = 0) => {
-    if (player.vehicle || player.knock > 0) return;
+    // (Not when you're over or under the tracks, on a viaduct or in a tunnel, or aboard something.)
+    if (player.vehicle || player.knock > 0 || rides.carrying || Math.abs(player.y) > 2.5) return;
     player.damage(70, player.x - nx, player.z - nz, world);
     player.knock = 2; player.kx = nx * 8; player.kz = nz * 8;
     hud.say('Indian Railways always wins.', 3);
