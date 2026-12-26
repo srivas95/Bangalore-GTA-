@@ -69,6 +69,13 @@ THREE.ShaderChunk.envmap_physical_pars_fragment = THREE.ShaderChunk.envmap_physi
   `vec3 irr = PI * envMapColor.rgb * envMapIntensity;
 			return mix( vec3( dot( irr, vec3( 0.2126, 0.7152, 0.0722 ) ) ), irr, 0.3 );`);
 
+// Lamps that are off (the headlight and police strobes by day), out of range, or facing away or
+// shaded (the sun) add nothing, but three.js shades them in full on every pixel. Skip that: same picture.
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin
+  .replaceAll('RE_Direct( directLight,', 'if ( directLight.visible && directLight.color != vec3( 0.0 ) ) RE_Direct( directLight,')
+  .replace('directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap',
+    'directLight.color *= ( directLight.visible && receiveShadow && dot( geometryNormal, directLight.direction ) > 0.0 ) ? getShadow( directionalShadowMap');
+
 async function init() {
   // The traffic-cars pack (vehicle models) loads while the fonts do; it's needed before traffic.
   // ?parts=0 keeps the primitive wheels and mirrors on the game's own vehicles (for comparisons).
