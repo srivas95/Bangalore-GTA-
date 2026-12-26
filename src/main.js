@@ -317,6 +317,15 @@ async function init() {
   world.garages = garages;
 
   // ---------- Crashes and explosions ----------
+  // A traffic vehicle that's been killed (rammed, shot or blown up) stays where it died, instead
+  // of driving on as a burning wreck, and is tidied away once you're far off.
+  const dropDead = (v) => {
+    const agent = v.engineDead && v.driver === 'ai' && traffic.findAgent(v);
+    if (!agent) return;
+    traffic.release(agent);
+    v.temp = true;
+    free.push(v);
+  };
   world.onVehicleImpact = (a, b, speed, cx, cz) => {
     const share = (m1, m2) => (2 * m2) / (m1 + m2);
     const k = (v) => (v.driver === 'police' ? 0.5 : 1);
@@ -324,11 +333,7 @@ async function init() {
     b.takeDamage(damageFromSpeed(speed * Math.min(1.6, share(b.mass, a.mass)) * 0.75) * k(b), cx, cz, world);
     if (speed > 6) particles.burst('spark', cx, 0.7, cz, Math.min(14, Math.round(speed)), 4, 0.8);
     if (speed > 4) audio.crunch?.(Math.min(1, speed / 18));
-    // A traffic vehicle that's been killed stays where it died.
-    if (b.engineDead && b.driver === 'ai') {
-      const agent = traffic.findAgent(b);
-      if (agent) { traffic.release(agent); free.push(b); }
-    }
+    dropDead(b);
   };
   world.explode = (x, y, z, src) => {
     particles.burst('blast', x, y, z, 26, 7, 0.9);
@@ -355,6 +360,7 @@ async function init() {
       const d = Math.hypot(v.x - x, v.z - z);
       if (d > 9) continue;
       v.takeDamage(70 * (1 - d / 9), x, z, world);
+      dropDead(v);
       if (v.driver !== 'ai') { const k = (1 - d / 9) * 9000 / v.mass; v.vx += ((v.x - x) / (d || 1)) * k; v.vz += ((v.z - z) / (d || 1)) * k; v.angVel += (Math.random() - 0.5) * k * 0.4; }
     }
   };
@@ -377,6 +383,7 @@ async function init() {
     } else if (hit.kind === 'vehicle') {
       const v = hit.target;
       v.takeDamage(w.dmg * 0.2, hit.x, hit.z, world);
+      dropDead(v);
       particles.burst('spark', hit.x, hit.y, hit.z, 6, 3, 0.6);
       audio.crunch(0.15);
       if (v === player.vehicle && Math.random() < 0.35) player.damage(w.dmg * 0.2, shooter?.x, shooter?.z, world);
@@ -650,6 +657,7 @@ async function init() {
       const wasIn = player.vehicle;
       player.update(dt, input, rig.yaw, world);
       if (player.vehicle && !free.includes(player.vehicle)) free.push(player.vehicle);
+      if (player.vehicle) player.vehicle.temp = false; // yours now: not a wreck to be tidied away
       if (player.vehicle !== wasIn) audio.radio(!!player.vehicle && radioOn);
       if (player.vehicle) audio.radio(radioOn);
       // Waving down an auto or waiting for a bus: you can still walk about.
@@ -827,6 +835,7 @@ function resolveVehicleContacts(dynamic, traffic, world, player, free) {
                 const p = world.streetLife.spawnFleeing(b.x, b.z, a.x, a.z, opts);
                 world.streetLife.knock(p, -nx * Math.min(9, 3 + dvB), -nz * Math.min(9, 3 + dvB), world.audio);
               }
+              b.temp = true; // tidied away once the player is far off, like any crash
               free.push(b);
               if (a.driver === 'player') world.crime('Reckless driving', a.x, a.z, 1);
             } else if (agent) {
