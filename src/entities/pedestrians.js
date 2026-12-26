@@ -362,6 +362,10 @@ export class StreetLife {
       }
     }
     if (this.cows.length < this.cowTarget && rng() < dt) this.spawnCow(focus);
+    // Only moving vehicles can run anyone over (most of the ones in town are parked).
+    const moving = this._moving || (this._moving = []);
+    moving.length = 0;
+    for (const v of vehicles) if (v.speed >= 3) moving.push(v);
 
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const p = this.peds[i];
@@ -372,7 +376,7 @@ export class StreetLife {
       p.h.group.visible = vis;
       if (!vis && p.state === 'walk') { p.t += p.dir * p.speed * dt; continue; }
 
-      if (p.state !== 'down') this.checkVehicleHits(p, vehicles, world);
+      if (p.state !== 'down') this.checkVehicleHits(p, moving, world);
 
       switch (p.state) {
         case 'walk': {
@@ -499,9 +503,9 @@ export class StreetLife {
     }
   }
 
+  // vehicles: the ones going 3 m/s or more.
   checkVehicleHits(p, vehicles, world) {
     for (const v of vehicles) {
-      if (v.speed < 3) continue;
       const dx = p.x - v.x, dz = p.z - v.z;
       if (dx * dx + dz * dz > 64 || Math.abs(p.y - v.y) > 2) continue;
       for (const c of v.circles(this._c || (this._c = []))) {

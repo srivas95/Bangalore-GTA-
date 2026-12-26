@@ -682,8 +682,13 @@ async function init() {
     // Vehicles are given to traffic as their body circles (width across, spread along the length),
     // not one circle as wide as the car is long: a car parked on the footpath by a corner used to
     // reach 2 m into the road and stop everything turning past it.
+    // (Parked ones, which is most of them, keep their circles; those beyond traffic's reach are left out.)
+    const reach = traffic.radius + 220;
     const vehObstacles = (v, isPlayer, isCop) => {
-      for (const c of v.circles(v._obsC || (v._obsC = []))) { c.y = v.y; c.isPlayer = isPlayer; c.isCop = isCop; c.parked = !isPlayer && !isCop; world.obstacles.push(c); }
+      if (Math.abs(v.x - world.focus.x) > reach || Math.abs(v.z - world.focus.z) > reach) return;
+      const cs = v._obsC || (v._obsC = []);
+      if (v._obsX !== v.x || v._obsZ !== v.z || v._obsH !== v.heading) { v.circles(cs); v._obsX = v.x; v._obsZ = v.z; v._obsH = v.heading; }
+      for (const c of cs) { c.y = v.y; c.isPlayer = isPlayer; c.isCop = isCop; c.parked = !isPlayer && !isCop; world.obstacles.push(c); }
     };
     if (player.vehicle) vehObstacles(player.vehicle, true, false);
     else if (player.y < 0.05 && !rides.carrying) world.obstacles.push(player);
