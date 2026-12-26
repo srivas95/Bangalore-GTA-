@@ -11,6 +11,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBuilder, buildSkinned } from '../world/meshBuilder.js';
 import { put } from '../world/landmarks.js';
+import { coarse } from '../world/simplify.js';
 
 const baseUpdateMatrixWorld = THREE.Object3D.prototype.updateMatrixWorld;
 function skipWhenHidden(force) { if (this.visible) baseUpdateMatrixWorld.call(this, force); }
@@ -58,6 +59,7 @@ const pick = (a, r) => a[Math.floor(r() * a.length)];
 const people = { M: null, F: null, regions: null };
 const BONE_NAMES = Object.keys(B);
 const LOD_NEAR = 14; // metres from the camera where people switch to their cheaper pieces
+const LOD_FAR = [[30, 0.01], [65, 0.025]]; // from here, the triangles that matter to within so many metres
 
 export async function loadPeople(url = './models/people.glb') {
   let gltf;
@@ -120,6 +122,7 @@ function assembled(key, list, lod) {
     sphere.radius += 0.6; // limbs swing outside the bind pose
     geometry.dispose = noop;
     e = { geometry, sphere };
+    if (lod) e.far = LOD_FAR.map(([, err]) => { const g = coarse(geometry, err); g.dispose = noop; return g; });
     P.cache.set(id, e);
   }
   return e;
@@ -248,17 +251,21 @@ export function createHuman(opts = {}, r = Math.random) {
   lo.bind(skel, hi.bindMatrix);
   const group = new THREE.Group();
   group.add(bones[0]); // not under `hi`: hidden with it at a distance, a weapon in the hand would vanish
-  for (const [m, e] of [[hi, hiE], [lo, loE]]) { m.boundingSphere = e.sphere; m.castShadow = false; m.receiveShadow = false; }
+  const far = loE.far.map((g) => { const m = new THREE.SkinnedMesh(g, mat); m.bind(skel, hi.bindMatrix); return m; });
+  for (const [m, e] of [[hi, hiE], [lo, loE], ...far.map((m) => [m, loE])]) { m.boundingSphere = e.sphere; m.castShadow = false; m.receiveShadow = false; }
+  // Every level sits exactly where the first one does, so its matrices are worked out once.
+  for (const m of [lo, ...far]) { m.matrixWorld = hi.matrixWorld; m.bindMatrixInverse = hi.bindMatrixInverse; m.updateMatrixWorld = noop; }
   const lod = new THREE.LOD();
   lod.addLevel(hi, 0);
   lod.addLevel(lo, LOD_NEAR, 0.1);
+  far.forEach((m, k) => lod.addLevel(m, LOD_FAR[k][0], 0.05));
   group.add(lod);
   group.userData.blob = { w: 1.2, l: 1.2 };
   group.updateMatrixWorld = skipWhenHidden;
   const bn = {};
   for (const [k, i] of Object.entries(B)) bn[k] = bones[i];
   return {
-    group, mesh: hi, lodMesh: lo, bones: bn, phase: r() * 6, outfit, female, gait: saree ? 0.6 : 1,
+    group, mesh: hi, lodMesh: lo, farMesh: far[1], pal, bones: bn, phase: r() * 6, outfit, female, gait: saree ? 0.6 : 1,
     legs: [bn.thL, bn.thR], arms: [bn.shL, bn.shR], torso: hi,
   };
 }
@@ -268,6 +275,40 @@ export function disposeHuman(h) {
   h.mesh.skeleton?.dispose();
   if (h.lodMesh) h.mesh.material.dispose();
   else h.mesh.geometry.dispose(); // the primitive people: their own mesh, one material for all
+}
+
+// Someone sitting still, seen from afar, as plain triangles: their far mesh in its present pose, in
+// the frame of `root` (their vehicle), coloured per vertex. Appended to `out`; see Vehicle.setLod().
+export function bakeHuman(h, root, out) {
+  if (!h.farMesh) return false;
+  const g = h.farMesh.geometry, { position, normal, skinIndex, skinWeight, rs } = g.attributes, I = g.index;
+  h.group.updateWorldMatrix(true, true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), sk = h.farMesh.skeleton;
+  const ms = sk.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(inv, b.matrixWorld).multiply(sk.boneInverses[i]).multiply(h.farMesh.bindMatrix));
+  const at = new Map(), p = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Vector3();
+  for (let t = 0; t < I.count; t++) {
+    const i = I.getX(t);
+    let k = at.get(i);
+    if (k === undefined) {
+      at.set(i, (k = out.pos.length / 3));
+      p.set(0, 0, 0); n.set(0, 0, 0);
+      for (let j = 0; j < 4; j++) {
+        const w = skinWeight.getComponent(i, j);
+        if (!w) continue;
+        const m = ms[skinIndex.getComponent(i, j)];
+        p.addScaledVector(q.fromBufferAttribute(position, i).applyMatrix4(m), w);
+        n.addScaledVector(q.fromBufferAttribute(normal, i).transformDirection(m), w);
+      }
+      n.normalize();
+      out.pos.push(p.x, p.y, p.z); out.nor.push(n.x, n.y, n.z);
+      // (Same albedo and roughness as personMaterial.)
+      const c = Math.floor(rs.getX(i)) * 3, s = rs.getY(i) * 0.84; // (regions are stored as n + 0.5)
+      out.col.push(h.pal[c] * s, h.pal[c + 1] * s, h.pal[c + 2] * s);
+      out.pbr.push(0.82, 0, 0);
+    }
+    out.idx.push(k);
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- primitives (fallback)

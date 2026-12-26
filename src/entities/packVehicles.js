@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DETAIL } from '../world/detail.js';
+import { coarseIndex } from '../world/simplify.js';
 
 // Which pack vehicles stand in for which of the game's types, and how often (the rest of the
 // time a type gets its own procedural model).
@@ -153,7 +154,7 @@ function bake(veh, mats, whites) {
   const size = geometry.boundingBox.getSize(new THREE.Vector3());
   const fz = fronts.length ? wheels.filter((w) => w.front).reduce((s, w) => s + w.hub.z, 0) / fronts.length : size.z * 0.3;
   const rz = rears.length ? wheels.filter((w) => !w.front).reduce((s, w) => s + w.hub.z, 0) / rears.length : -size.z * 0.3;
-  return { geometry, material: mats[atlas], wheels, length: size.z, width: size.x, height: size.y, wheelbase: Math.max(0.8, fz - rz) };
+  return { geometry, material: mats[atlas], farMaterial: mats[atlas].far || (mats[atlas].far = mats[atlas].clone()), coarse: {}, wheels, length: size.z, width: size.x, height: size.y, wheelbase: Math.max(0.8, fz - rz) };
 }
 
 // A vehicle model from a template: the same shape as vehicleModels.js returns.
@@ -190,5 +191,7 @@ export function buildPackModel(t, spec) {
   group.add(mesh);
   const s = { ...spec, length: +t.length.toFixed(2), width: +t.width.toFixed(2), wheelbase: +t.wheelbase.toFixed(2) };
   const extra = spec.siren || spec.police ? { lightBar: { w: Math.min(0.6, t.width * 0.3), y: t.height + 0.02, z: t.length * 0.12 } } : {};
-  return { group, mesh, decalMesh: null, wheels, spec: s, body: group, pack: t.name, ...extra };
+  // Every vehicle made from the template can share its far-away index too.
+  const coarseOf = (err) => t.coarse[err] || (t.coarse[err] = coarseIndex(t.geometry, err));
+  return { group, mesh, decalMesh: null, wheels, spec: s, body: group, pack: t.name, farMaterial: t.farMaterial, coarseOf, ...extra };
 }

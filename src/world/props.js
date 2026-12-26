@@ -2,14 +2,17 @@
 // benches, plastic monobloc chairs outside shops, roadside utility boxes, barrels and old tyres in
 // the industrial areas, clay planters, bags of rubbish at the kerb. The city lays out where they go
 // (city.js `streetProps`); each kind is ONE instanced mesh holding only the placements nearest the
-// camera, refilled a few times a second, so a city full of them costs a handful of draw calls.
+// camera (two, with a simpler shape beyond FAR metres: these are detailed models), refilled a few
+// times a second, so a city full of them costs a handful of draw calls.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DETAIL } from './detail.js';
+import { simplifierLoad, weld, coarse } from './simplify.js';
 
 export const PROP_KINDS = ['painted_wooden_bench', 'plastic_monobloc_chair_01', 'utility_box_01', 'barrel_03', 'old_tyre', 'planter_pot_clay', 'trashbag'];
-const shapes = {}; // kind -> { geometry, material, radius }
+const shapes = {}; // kind -> { geometry, far, material, size }
+const FAR = 14, FAR_ERR = 0.012; // from FAR metres off, the shape to within FAR_ERR (a pixel there)
 
 export async function loadProps(url = './models/street-props.glb') {
   let gltf;
@@ -25,7 +28,7 @@ export async function loadProps(url = './models/street-props.glb') {
     const geos = [];
     node.traverse((o) => {
       if (!o.isMesh) return;
-      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      const g = o.geometry.index ? o.geometry.clone() : weld(o.geometry);
       for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
       g.applyMatrix4(o.matrixWorld);
       if (!g.attributes.normal) g.computeVertexNormals();
@@ -40,7 +43,8 @@ export async function loadProps(url = './models/street-props.glb') {
     const b = geometry.boundingBox;
     geometry.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2); // centred, standing on y = 0
     geometry.computeBoundingSphere();
-    shapes[kind] = { geometry, material, size: b.getSize(new THREE.Vector3()) };
+    await simplifierLoad;
+    shapes[kind] = { geometry, far: coarse(geometry, FAR_ERR), material, size: b.getSize(new THREE.Vector3()) };
   }
   return Object.keys(shapes).length;
 }
@@ -62,17 +66,18 @@ export class PropField {
       if (!l) this.cells.set(key, (l = []));
       l.push(p);
     }
-    this.meshes = {};
-    for (const [kind, s] of Object.entries(shapes)) {
-      const m = new THREE.InstancedMesh(s.geometry, s.material, this.cap);
+    this.meshes = {}; // kind -> [near, far]
+    for (const [kind, s] of Object.entries(shapes)) this.meshes[kind] = [s.geometry, s.far].map((geometry, k) => {
+      const m = new THREE.InstancedMesh(geometry, s.material, this.cap);
       m.count = 0;
       m.castShadow = !DETAIL.lite;
       m.receiveShadow = true;
       m.frustumCulled = false; // (instances move around the camera)
-      m.name = 'props_' + kind;
+      m.name = 'props_' + kind + (k ? '_far' : '');
       scene.add(m);
-      this.meshes[kind] = m;
-    }
+      return m;
+    });
+    this.all = Object.values(this.meshes).flat();
     this.t = 0;
     this.m4 = new THREE.Matrix4();
     this.q = new THREE.Quaternion();
@@ -85,7 +90,7 @@ export class PropField {
     if (!camera || (this.t -= dt) > 0) return;
     this.t = 0.3;
     const cx = camera.position.x, cz = camera.position.z, R = this.radius;
-    for (const m of Object.values(this.meshes)) m.count = 0;
+    for (const m of this.all) m.count = 0;
     const c0 = Math.floor((cx - R) / CELL), c1 = Math.floor((cx + R) / CELL), r0 = Math.floor((cz - R) / CELL), r1 = Math.floor((cz + R) / CELL);
     // Nearest cells first, so the cap keeps the closest props.
     const cells = [];
@@ -96,13 +101,14 @@ export class PropField {
     cells.sort((a, b) => a[0] - b[0]);
     for (const [, l] of cells) {
       for (const p of l) {
-        const m = this.meshes[p.k];
-        if (m.count >= this.cap || Math.abs(p.x - cx) > R || Math.abs(p.z - cz) > R) continue;
+        const [near, far] = this.meshes[p.k];
+        if (near.count + far.count >= this.cap || Math.abs(p.x - cx) > R || Math.abs(p.z - cz) > R) continue;
         this.q.setFromAxisAngle(this.up, p.ry);
         this.m4.compose(this.pos.set(p.x, p.y, p.z), this.q, this.one);
+        const m = Math.hypot(p.x - cx, p.z - cz) < FAR ? near : far;
         m.setMatrixAt(m.count++, this.m4);
       }
     }
-    for (const m of Object.values(this.meshes)) m.instanceMatrix.needsUpdate = true;
+    for (const m of this.all) { m.visible = m.count > 0; m.instanceMatrix.needsUpdate = m.visible; }
   }
 }

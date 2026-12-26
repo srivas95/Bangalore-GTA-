@@ -7,8 +7,9 @@
 // tree is (an avenue, a park, a farm, a lake shore, a front yard) and a hash of its position, so it
 // never draws on the city's random sequence and the layout stays the same.
 //
-// Drawing: chunks of the city away from the camera draw their trees with static instanced meshes,
-// one per species per 320 m chunk, using the cheapest `_far` version. The chunks the camera is near
+// Drawing: chunks of the city away from the camera draw their trees as one static mesh per 320 m
+// chunk, all species together, baked from the cheapest `_far` versions when the chunk comes in out
+// of the fog and freed when it's back in it. The chunks the camera is near
 // hand their trees to a few dynamic instanced meshes (one per species and version), refilled as the
 // camera moves: full detail within NEAR metres, `_lod` out to MID, `_far` beyond.
 import * as THREE from 'three';
@@ -99,6 +100,39 @@ function treeMaterial() {
   return m;
 }
 
+const release = function () { this.array = null; }; // the CPU copy, once it's on the GPU
+
+// The trees `list` in one geometry, in world space, each as its species' `_far` version placed by
+// its matrix in `mats` and tinted by its colour in `cols`.
+function bakeFar(list, spi, mats, cols) {
+  let nv = 0, ni = 0;
+  for (const i of list) { const g = geo[SPECIES[spi[i]]][2]; nv += g.attributes.position.count; ni += g.index.count; }
+  const pos = new Float32Array(nv * 3), nor = new Int8Array(nv * 3), uvs = new Float32Array(nv * 2), col = new Uint16Array(nv * 4).fill(65535), idx = new (nv < 65536 ? Uint16Array : Uint32Array)(ni);
+  let v = 0, q = 0;
+  for (const i of list) {
+    const g = geo[SPECIES[spi[i]]][2], { position: P, normal: N, uv: U, color: C } = g.attributes, I = g.index;
+    for (let k = 0; k < I.count; k++) idx[q++] = v + I.getX(k);
+    // A turn about y and a scale: (c sx, 0, -s sx), (0, sy, 0), (s sx, 0, c sx).
+    const m = i * 16, a = mats[m], b = mats[m + 2], sy = mats[m + 5], x0 = mats[m + 12], y0 = mats[m + 13], z0 = mats[m + 14], sx = Math.hypot(a, b);
+    for (let k = 0; k < P.count; k++, v++) {
+      const x = P.getX(k), z = P.getZ(k), nx = N.getX(k) / sx, ny = N.getY(k) / sy, nz = N.getZ(k) / sx, l = Math.hypot(nx, ny, nz) || 1;
+      pos[v * 3] = x0 + a * x - b * z; pos[v * 3 + 1] = y0 + sy * P.getY(k); pos[v * 3 + 2] = z0 + b * x + a * z;
+      nor[v * 3] = ((a * nx - b * nz) / sx / l) * 127; nor[v * 3 + 1] = (ny / l) * 127; nor[v * 3 + 2] = ((b * nx + a * nz) / sx / l) * 127;
+      uvs[v * 2] = U.getX(k); uvs[v * 2 + 1] = U.getY(k);
+      for (let c = 0; c < 3; c++) col[v * 4 + c] = Math.min(65535, C.getComponent(k, c) * cols[i * 3 + c] * 65535);
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
+  out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 4, true));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.computeBoundingSphere();
+  for (const b of [...Object.values(out.attributes), out.index]) b.onUpload(release);
+  return out;
+}
+
 // Build the trees into `group`; returns the per-frame update (camera) for city.js.
 export function buildTrees(group, trees, colliders, CHUNK) {
   const mat = treeMaterial();
@@ -124,28 +158,23 @@ export function buildTrees(group, trees, colliders, CHUNK) {
       colliders.addCentered(t.x, t.z, d, d, 6, 'tree');
     }
     const cx = Math.floor(t.x / CHUNK), cz = Math.floor(t.z / CHUNK), key = `${cx},${cz}`;
-    if (!chunks.has(key)) chunks.set(key, { minX: cx * CHUNK, minZ: cz * CHUNK, cx: (cx + 0.5) * CHUNK, cz: (cz + 0.5) * CHUNK, list: [], meshes: [], active: false });
+    if (!chunks.has(key)) chunks.set(key, { minX: cx * CHUNK, minZ: cz * CHUNK, cx: (cx + 0.5) * CHUNK, cz: (cz + 0.5) * CHUNK, list: [], mesh: null, active: false });
     chunks.get(key).list.push(i);
   });
 
-  // Static: per chunk, one instanced mesh per species with the far version.
+  // Static: per chunk, one mesh with the far version of all its trees. (Its own material: one used
+  // on both instanced and plain meshes would switch shader programs back and forth.)
   const color = new THREE.Color();
-  for (const ch of chunks.values()) {
-    const by = SPECIES.map(() => []);
-    for (const i of ch.list) by[spi[i]].push(i);
-    by.forEach((list, k) => {
-      if (!list.length) return;
-      const im = new THREE.InstancedMesh(geo[SPECIES[k]][2], mat, list.length);
-      list.forEach((i, j) => {
-        im.instanceMatrix.array.set(mats.subarray(i * 16, i * 16 + 16), j * 16);
-        im.setColorAt(j, color.fromArray(cols, i * 3));
-      });
-      im.computeBoundingSphere();
-      im.castShadow = false; im.receiveShadow = true;
-      group.add(im);
-      ch.meshes.push(im);
-    });
-  }
+  const farMat = treeMaterial();
+  const showFar = (ch, on) => {
+    if (on && !ch.mesh) {
+      ch.mesh = new THREE.Mesh(bakeFar(ch.list, spi, mats, cols), farMat);
+      ch.mesh.castShadow = false; ch.mesh.receiveShadow = true;
+      ch.mesh.matrixAutoUpdate = false;
+      group.add(ch.mesh);
+    }
+    if (ch.mesh) ch.mesh.visible = on;
+  };
 
   // Dynamic: per species and version, sized for every tree of the species, filled as needed.
   const dyn = SPECIES.map((sp, k) => [0, 1, 2].map((v) => {
@@ -167,7 +196,8 @@ export function buildTrees(group, trees, colliders, CHUNK) {
       const dx = Math.max(0, ch.minX - cx, cx - ch.minX - CHUNK), dz = Math.max(0, ch.minZ - cz, cz - ch.minZ - CHUNK);
       ch.active = Math.hypot(dx, dz) < MID;
       const far = Math.hypot(ch.cx - cx, ch.cz - cz) > FOG;
-      for (const im of ch.meshes) im.visible = !ch.active && !far;
+      showFar(ch, !ch.active && !far);
+      if (ch.mesh && Math.hypot(ch.cx - cx, ch.cz - cz) > FOG + CHUNK) { group.remove(ch.mesh); ch.mesh.geometry.dispose(); ch.mesh = null; }
       if (!ch.active) continue;
       for (const i of ch.list) {
         const d = Math.hypot(mats[i * 16 + 12] - cx, mats[i * 16 + 14] - cz);

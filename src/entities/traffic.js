@@ -19,6 +19,7 @@ const BASE_MIX = {
 const HEAVY = new Set(['bus', 'schoolBus', 'lorry', 'tanker', 'tempo', 'goodsAuto', 'miniTruck', 'ksrtc', 'garbage', 'cityBus', 'fireTruck']);
 const AUTOS = new Set(['auto', 'goodsAuto']);
 const CELL = 24;
+const LONGEST = 6.5; // half the length of the longest vehicle, and a bit
 
 function pickType(hour, industrial) {
   const mix = { ...BASE_MIX };
@@ -44,6 +45,7 @@ export class Traffic {
     this.target = 170;
     this.radius = 380;
     this.grid = new Map();
+    this.freeCells = [];
     this.nearEdges = [];
     this.edgeTimer = 0;
   }
@@ -376,11 +378,16 @@ export class Traffic {
   addToGrid(a) {
     const k = this.key(a.v.x, a.v.z);
     let l = this.grid.get(k);
-    if (!l) this.grid.set(k, (l = []));
+    if (!l) this.grid.set(k, (l = this.freeCells.pop() || []));
     l.push(a);
   }
+  // Empty a grid, keeping its lists for the next one (it's rebuilt twice a frame).
+  clearCells(grid) {
+    for (const l of grid.values()) { l.length = 0; this.freeCells.push(l); }
+    grid.clear();
+  }
   rebuildGrid() {
-    this.grid.clear();
+    this.clearCells(this.grid);
     for (const a of this.agents) this.addToGrid(a);
   }
   occupied(x, z, r) {
@@ -414,60 +421,120 @@ export class Traffic {
     return false;
   }
 
-  // Distance to the nearest thing ahead within `look`, for a vehicle at lateral offset `lat`.
+  // The obstacles (parked and player vehicles' circles, people, cows) by grid cell. There are
+  // hundreds in town and every vehicle looks ahead several times a frame, so nobody walks the lot.
+  gridObstacles(obstacles) {
+    const g = this.obsGrid || (this.obsGrid = new Map());
+    this.clearCells(g);
+    for (let n = 0; n < obstacles.length; n++) {
+      const o = obstacles[n], k = this.key(o.x, o.z);
+      o.ord = n;
+      let l = g.get(k);
+      if (!l) g.set(k, (l = this.freeCells.pop() || []));
+      l.push(o);
+    }
+  }
+
+  // Everything that could matter to `a` within `look`, at any lateral offset up to `slack` from its
+  // own, for gapAhead() to measure: one walk over the grid, however many offsets are then tried.
   // ghost 1: breaking a deadlock, so crossing and oncoming traffic is ignored (but never the vehicle
   // in front going the same way); ghost 2: a last resort after a long jam, ignoring all traffic.
-  gapAhead(a, lat, look, obstacles, ghost = 0) {
+  lookAhead(a, look, slack = 0, ghost = 0) {
     const v = a.v;
+    const S = this._look || (this._look = { a: null, look: 0, ghost: 0, fx: 0, fz: 0, n: 0, b: [], dot: new Float64Array(1024), obs: [] });
     const fx = Math.sin(v.heading), fz = Math.cos(v.heading);
+    const lx = fz, lz = -fx;
+    S.a = a; S.look = look; S.ghost = ghost; S.fx = fx; S.fz = fz;
+    const myHalf = v.spec.width / 2, halfLen = v.spec.length / 2;
+    let count = 0;
+    // Cells wholly behind or to the side can't hold anything relevant. (The half-size of a cell as
+    // seen along either axis, plus a little for what moved since the grid was built.)
+    const half = (CELL / 2) * (Math.abs(fx) + Math.abs(fz)) + 3;
+    const cx = Math.floor(v.x / CELL), cz = Math.floor(v.z / CELL);
+    const sideMax = myHalf + slack + LONGEST + 0.5, backMax = halfLen + LONGEST;
+    if (ghost !== 2) {
+      const span = Math.ceil((look + 8) / CELL);
+      for (let i = -span; i <= span; i++) for (let j = -span; j <= span; j++) {
+        const rx = (cx + i + 0.5) * CELL - v.x, rz = (cz + j + 0.5) * CELL - v.z;
+        if (Math.abs(rx * lx + rz * lz) > sideMax + half || rx * fx + rz * fz < -backMax - half) continue;
+        const l = this.grid.get(this.key(v.x + i * CELL, v.z + j * CELL));
+        if (!l) continue;
+        for (let n = 0; n < l.length; n++) {
+          const b = l[n];
+          if (b === a) continue;
+          const bv = b.v;
+          const dx = bv.x - v.x, dz = bv.z - v.z, ahead = dx * fx + dz * fz;
+          if (Math.abs(dx * lx + dz * lz) > sideMax || ahead < -backMax || ahead > look + b.speed * 2 + 0.1) continue;
+          if (Math.abs(bv.y - v.y) > 2.5) continue;
+          const dot = Math.sin(bv.heading) * fx + Math.cos(bv.heading) * fz;
+          if (ghost && dot < 0.7) continue;
+          // Oncoming traffic only matters when someone is on the wrong side, or inside a junction,
+          // where two turning lines can meet nose to nose (unseen, they'd shove into each other
+          // there for ever and hold up every approach).
+          if (dot < -0.7 && !a.wrongNow && !b.wrongNow && !a.turning && !b.turning) continue;
+          S.b[count] = b; S.dot[count++] = dot;
+        }
+      }
+    }
+    S.n = count;
+    const obs = S.obs;
+    let m = 0;
+    const span = Math.ceil((look + slack + 8) / CELL), wide = myHalf + slack + 2;
+    for (let i = -span; i <= span; i++) for (let j = -span; j <= span; j++) {
+      const rx = (cx + i + 0.5) * CELL - v.x, rz = (cz + j + 0.5) * CELL - v.z;
+      if (Math.abs(rx * lx + rz * lz) > wide + half || rx * fx + rz * fz < -half) continue;
+      const l = this.obsGrid.get(this.key(v.x + i * CELL, v.z + j * CELL));
+      if (!l) continue;
+      for (let n = 0; n < l.length; n++) {
+        const o = l[n];
+        if (ghost && !o.isPlayer) continue;
+        const dx = o.x - v.x, dz = o.z - v.z, ahead = dx * fx + dz * fz;
+        if (ahead < -0.1 || ahead > look + 0.1 || Math.abs(dx * lx + dz * lz) > wide + o.r) continue;
+        if (Math.abs((o.y ?? v.y) - v.y) > 2.5) continue;
+        // In the order they were listed, so equal gaps always pick the same blocker.
+        let k = m++;
+        while (k > 0 && obs[k - 1].ord > o.ord) { obs[k] = obs[k - 1]; k--; }
+        obs[k] = o;
+      }
+    }
+    S.m = m;
+  }
+
+  // Distance to the nearest thing ahead for the vehicle last given to lookAhead(), if it were at
+  // lateral offset `lat`.
+  gapAhead(lat) {
+    const { a, look, ghost, fx, fz, n: count, b: list, dot: dots, obs, m } = this._look;
+    const v = a.v;
     const lx = fz, lz = -fx;
     const ox = v.x + lx * (lat - a.lat), oz = v.z + lz * (lat - a.lat);
     const myHalf = v.spec.width / 2;
     const margin = a.erratic ? 0.12 : 0.3;
     const halfLen = v.spec.length / 2;
     let gap = Infinity, blocker = null;
-    // (Inlined rather than a helper closure: captured numbers would be re-boxed on every write.)
-    const span = Math.ceil((look + 8) / CELL);
-    for (let i = -span; i <= span; i++) for (let j = -span; j <= span; j++) {
-      const l = this.grid.get(this.key(v.x + i * CELL, v.z + j * CELL));
-      if (!l) continue;
-      for (let n = 0; n < l.length; n++) {
-        const b = l[n];
-        if (b === a) continue;
-        const bv = b.v;
-        if (Math.abs(bv.y - v.y) > 2.5) continue;
-        const dot = Math.sin(bv.heading) * fx + Math.cos(bv.heading) * fz;
-        if (ghost === 2 || (ghost && dot < 0.7)) continue;
-        // Oncoming traffic only matters when someone is on the wrong side, or inside a junction,
-        // where two turning lines can meet nose to nose (unseen, they'd shove into each other
-        // there for ever and hold up every approach).
-        const oncoming = dot < -0.7;
-        if (oncoming && !a.wrongNow && !b.wrongNow && !a.turning && !b.turning) continue;
-        const closing = oncoming ? b.speed : 0;
-        const dx = bv.x - ox, dz = bv.z - oz;
-        const ahead = dx * fx + dz * fz;
-        const ad = Math.abs(dot);
-        const hl = bv.spec.length / 2, hw = bv.spec.width / 2;
-        const side = Math.abs(dx * lx + dz * lz), reach = myHalf + hw * ad + hl * (1 - ad);
-        if (ahead <= 0) {
-          // Level with each other and overlapping (two lanes squeezing into one, or converging out
-          // of a junction), where neither sees the other ahead: the newer vehicle gives way. If
-          // the other one does see us ahead it's already waiting, so the two never wait on each other.
-          if (!ghost && dot > 0.3 && b.id < a.id && side < reach - 0.1 && ahead > -(halfLen + hl) * 0.8 && gap > 0
-            && (v.x - bv.x) * Math.sin(bv.heading) + (v.z - bv.z) * Math.cos(bv.heading) <= 0) { gap = 0; blocker = b; }
-          continue;
-        }
-        if (ahead > look + closing * 2) continue;
-        if (side > reach + margin) continue;
-        // Someone coming head-on closes the gap twice as fast: plan for where they'll be.
-        const g = ahead - halfLen - (hl * ad + hw * (1 - ad)) - closing * 1.5;
-        if (g < gap) { gap = g; blocker = b; }
+    for (let n = 0; n < count; n++) {
+      const b = list[n], bv = b.v, dot = dots[n];
+      const closing = dot < -0.7 ? b.speed : 0; // oncoming
+      const dx = bv.x - ox, dz = bv.z - oz;
+      const ahead = dx * fx + dz * fz;
+      const ad = Math.abs(dot);
+      const hl = bv.spec.length / 2, hw = bv.spec.width / 2;
+      const side = Math.abs(dx * lx + dz * lz), reach = myHalf + hw * ad + hl * (1 - ad);
+      if (ahead <= 0) {
+        // Level with each other and overlapping (two lanes squeezing into one, or converging out
+        // of a junction), where neither sees the other ahead: the newer vehicle gives way. If
+        // the other one does see us ahead it's already waiting, so the two never wait on each other.
+        if (!ghost && dot > 0.3 && b.id < a.id && side < reach - 0.1 && ahead > -(halfLen + hl) * 0.8 && gap > 0
+          && (v.x - bv.x) * Math.sin(bv.heading) + (v.z - bv.z) * Math.cos(bv.heading) <= 0) { gap = 0; blocker = b; }
+        continue;
       }
+      if (ahead > look + closing * 2) continue;
+      if (side > reach + margin) continue;
+      // Someone coming head-on closes the gap twice as fast: plan for where they'll be.
+      const g = ahead - halfLen - (hl * ad + hw * (1 - ad)) - closing * 1.5;
+      if (g < gap) { gap = g; blocker = b; }
     }
-    for (let n = 0; n < obstacles.length; n++) {
-      const o = obstacles[n];
-      if (ghost && !o.isPlayer) continue;
-      if (Math.abs((o.y ?? v.y) - v.y) > 2.5) continue;
+    for (let n = 0; n < m; n++) {
+      const o = obs[n];
       const dx = o.x - ox, dz = o.z - oz;
       const ahead = dx * fx + dz * fz;
       if (ahead <= 0 || ahead > look) continue;
@@ -606,6 +673,7 @@ export class Traffic {
     this.edgeTimer -= dt;
     if (this.edgeTimer <= 0) { this.refreshNearEdges(focus); this.edgeTimer = 1.5; }
     this.rebuildGrid();
+    this.gridObstacles(obstacles);
     const rainSlow = 1 - (world.rain || 0) * 0.25;
     const sig = this.signals;
 
@@ -618,7 +686,8 @@ export class Traffic {
       const look = 6 + a.speed * 1.6 + (a.speed * a.speed) / (2 * v.spec.brake * 0.6) + v.spec.length / 2;
       const fx0Pre = Math.sin(v.heading), fz0Pre = Math.cos(v.heading);
 
-      let { gap, blocker } = this.gapAhead(a, a.lat, look, obstacles, a.ghost > 0 ? (a.hardGhost ? 2 : 1) : 0);
+      this.lookAhead(a, look, 0, a.ghost > 0 ? (a.hardGhost ? 2 : 1) : 0);
+      const { gap, blocker } = this.gapAhead(a.lat);
       let surge = 1;
       if (a.erratic) {
         const [lo, hi] = a.turning ? [-1.2, 1.2] : this.band(a);
@@ -642,9 +711,10 @@ export class Traffic {
           let best = a.latTarget, bestGap = gap;
           const [wl] = this.wrongBand(a);
           const from = a.wrong ? wl : lo, steps = a.wrong ? 9 : 6;
+          this.lookAhead(a, look, Math.max(Math.abs(from - a.lat), Math.abs(hi - a.lat)));
           for (let k = 0; k <= steps; k++) {
             const cand = from + ((hi - from) * k) / steps;
-            const r = this.gapAhead(a, cand, look, obstacles);
+            const r = this.gapAhead(cand);
             const score = r.gap - Math.abs(cand - a.lat) * 0.4;
             if (score > bestGap + 1.2) { bestGap = score; best = cand; }
           }
@@ -727,8 +797,9 @@ export class Traffic {
         const r0 = a.edge.road, wide = !r0.median && !a.edge.flyover;
         const [lo, hi] = a.turning ? [-1.8, 1.8] : [wide ? Math.min(this.band(a)[0], this.wrongBand(a)[0]) : this.band(a)[0], this.band(a)[1]];
         let best = a.latTarget, bestGap = gap;
+        this.lookAhead(a, look, Math.max(Math.abs(lo - a.lat), Math.abs(hi - a.lat)));
         for (let k = 0; k <= 6; k++) {
-          const cand = lo + ((hi - lo) * k) / 6, r = this.gapAhead(a, cand, look, obstacles);
+          const cand = lo + ((hi - lo) * k) / 6, r = this.gapAhead(cand);
           if (r.gap > bestGap + 2) { bestGap = r.gap; best = cand; }
         }
         if (best !== a.latTarget) a.bypassT = 6;

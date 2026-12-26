@@ -138,12 +138,17 @@ export class Signals {
       if (Math.abs(head.node.x - focus.x) > 400 || Math.abs(head.node.z - focus.z) > 400) continue;
       const s = this.state(head.node, head.axis);
       const on = s === 'red' ? 0 : s === 'amber' ? 1 : 2;
+      if (head.on === on) continue; // upload the colours only when a light changes
+      head.on = on;
       for (let k = 0; k < 3; k++) this.bulbs.setColorAt(head.base + k, k === on ? this.cOn[k] : this.cOff[k]);
+      col.needsUpdate = true;
     }
-    col.needsUpdate = true;
     if (this.cops) {
       const t = this.time;
       for (const c of this.cops) {
+        // Nobody can make out a constable 300 m away.
+        c.h.group.visible = Math.abs(c.n.x - focus.x) < 300 && Math.abs(c.n.z - focus.z) < 300;
+        if (!c.h.group.visible) continue;
         const b = c.h.bones;
         for (const k in b) b[k].rotation.set(0, 0, 0);
         // Wave the green-light direction through.

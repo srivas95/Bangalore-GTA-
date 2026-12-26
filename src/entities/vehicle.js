@@ -1,7 +1,8 @@
 // A drivable vehicle: arcade physics, static collision, flood water, visuals (wheels, lean, lights).
 import * as THREE from 'three';
-import { buildVehicleModel, VEHICLE_TYPES } from './vehicleModels.js';
-import { createHuman, disposeHuman, poseSit } from './human.js';
+import { buildVehicleModel, VEHICLE_TYPES, farVehicleMaterial } from './vehicleModels.js';
+import { createHuman, disposeHuman, poseSit, bakeHuman } from './human.js';
+import { coarse } from '../world/simplify.js';
 
 let nextId = 1;
 
@@ -67,6 +68,13 @@ export const policeLampMats = {
 const LAMP_GEO = new THREE.BoxGeometry(1, 1, 1);
 const baseUpdateMatrixWorld = THREE.Object3D.prototype.updateMatrixWorld;
 function skipWhenHidden(force) { if (this.visible) baseUpdateMatrixWorld.call(this, force); }
+// (A skinned mesh's own version also keeps bindMatrixInverse, without which it's drawn far from where it is.)
+function skipSkinnedWhenHidden(force) { if (this.visible) THREE.SkinnedMesh.prototype.updateMatrixWorld.call(this, force); }
+
+// Detail levels: from this many metres off, a vehicle leaves out the triangles that don't change
+// its shape by more than `err` metres (under a pixel there). The later ones are `plain`: one mesh
+// with no skeleton, its wheels not turning and its riders baked in their seats.
+const LODS = [{ from: 0 }, { from: 16, err: 0.01 }, { from: 45, err: 0.025, plain: true }, { from: 100, err: 0.06, plain: true }];
 
 export class Vehicle {
   constructor(type, { x = 0, z = 0, heading = 0, rng = Math.random, color, livery, model, pack, rider = false, pink = false } = {}) {
@@ -81,6 +89,11 @@ export class Vehicle {
     this.group.traverse((o) => { o.castShadow = false; });
     // Nothing to update for vehicles out of sight.
     this.group.updateMatrixWorld = skipWhenHidden;
+    this.model.mesh.updateMatrixWorld = skipSkinnedWhenHidden;
+    this.lod = 0;
+    this.shapes = [this.model.mesh.geometry]; // geometry per level, made when first needed
+    this.farMesh = null;
+    this.farRiders = null;
     this.group.userData.blob = { w: this.spec.width * 1.6, l: this.spec.length * 1.2 };
     this.x = x; this.z = z; this.y = 0;
     this.heading = heading;
@@ -109,6 +122,7 @@ export class Vehicle {
     this.fireT = 0;
     this.wrecked = false;
     this.smokeT = 0;
+    if (this.model.decalMesh) this.fixTo(this.model.decalMesh);
     if (this.model.lightBar) this.buildLightBar();
     if (rider) this.addRider(rng);
     this.syncVisual(0);
@@ -138,6 +152,7 @@ export class Vehicle {
   addRider(rng = Math.random, opts) {
     const open = ['scooter', 'delivery', 'bike', 'sportBike', 'auto', 'goodsAuto'].includes(this.type);
     if (this.rider || !open) return;
+    this.lod = -1; // (so the new rider is baked too, if it's far off)
     const two = this.spec.twoWheeler;
     const o = opts || {
       helmet: two ? (rng() < 0.85 ? true : undefined) : undefined,
@@ -167,7 +182,64 @@ export class Vehicle {
     this.group.add(h.group);
   }
 
+  // Pick the detail level for a camera `d` metres away (see LODS), a little reluctant to switch
+  // back so nothing flickers between two. Every level draws the same vertices, so dents, scorching
+  // and resprays need no copying.
+  setLod(d) {
+    let n = 0;
+    while (n + 1 < LODS.length && d > LODS[n + 1].from - (this.lod > n ? 4 : 0)) n++;
+    if (n === this.lod) return;
+    const { group, mesh, farMaterial, coarseOf } = this.model;
+    const { err, plain } = LODS[n], shape = this.shapes[n] || (this.shapes[n] = coarse(this.shapes[0], err, coarseOf?.(err)));
+    if (!plain) mesh.geometry = shape;
+    else if (this.farMesh) this.farMesh.geometry = shape;
+    else {
+      this.farMesh = new THREE.Mesh(shape, farMaterial);
+      this.farMesh.receiveShadow = true;
+      this.fixTo(this.farMesh);
+    }
+    if (plain && this.rider && !this.farRiders) this.bakeRiders();
+    this.lod = n;
+    mesh.visible = !plain;
+    if (this.farMesh) this.farMesh.visible = !!plain;
+    this.showRiders();
+  }
+
+  // Riders sit still, so from afar they're one small mesh in the vehicle's frame, not two skeletons.
+  bakeRiders() {
+    const out = { pos: [], nor: [], col: [], pbr: [], idx: [] };
+    if (!bakeHuman(this.rider, this.group, out) || (this.pillion && !bakeHuman(this.pillion, this.group, out))) return;
+    const g = new THREE.BufferGeometry();
+    for (const [k, a] of [['position', out.pos], ['normal', out.nor], ['color', out.col], ['pbr', out.pbr]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, 3));
+    g.setIndex(out.idx);
+    this.farRiders = new THREE.Mesh(g, farVehicleMaterial);
+    this.fixTo(this.farRiders);
+  }
+
+  // Add a mesh that never moves relative to the vehicle: it uses the group's own world matrix.
+  fixTo(mesh) {
+    this.group.add(mesh);
+    mesh.matrixWorld = this.group.matrixWorld;
+    mesh.updateMatrixWorld = () => {};
+  }
+
+  showRiders() {
+    const baked = !!(LODS[this.lod]?.plain && this.farRiders);
+    if (this.farRiders) this.farRiders.visible = baked;
+    if (this.rider) this.rider.group.visible = !baked;
+    if (this.pillion) this.pillion.group.visible = !baked;
+  }
+
+  dropFarRiders() {
+    if (!this.farRiders) return;
+    this.group.remove(this.farRiders);
+    this.farRiders.geometry.dispose();
+    this.farRiders = null;
+    this.showRiders();
+  }
+
   removeRider() {
+    this.dropFarRiders();
     if (this.rider) { this.group.remove(this.rider.group); disposeHuman(this.rider); this.rider = null; }
     if (this.pillion) { this.group.remove(this.pillion.group); disposeHuman(this.pillion); this.pillion = null; }
   }
@@ -176,12 +248,15 @@ export class Vehicle {
   dispose() {
     this.removeRider();
     const { mesh, decalMesh, pack } = this.model;
-    // Pack vehicles share everything but positions and colours with the others of their model.
-    if (pack) {
-      mesh.geometry.setIndex(null);
-      for (const k of Object.keys(mesh.geometry.attributes)) if (k !== 'position' && k !== 'color') mesh.geometry.deleteAttribute(k);
+    for (const g of this.shapes) {
+      if (!g) continue; // (only the levels that were used are made)
+      // Pack vehicles share everything but positions and colours with the others of their model.
+      if (pack) {
+        g.setIndex(null);
+        for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'color') g.deleteAttribute(k);
+      }
+      g.dispose();
     }
-    mesh.geometry.dispose();
     mesh.skeleton.dispose();
     decalMesh?.geometry.dispose();
   }

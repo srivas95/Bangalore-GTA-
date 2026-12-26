@@ -42,6 +42,8 @@ import { POLICE_STATIONS as PS, HOSPITALS as HS, SPAWN, WORLD, CBD, geo } from '
 import { DETAIL, setDetail } from './world/detail.js';
 import { bakeAO, aoUniforms } from './world/ao.js';
 import { BlobShadows } from './world/blobs.js';
+import { Offscreen } from './world/offscreen.js';
+import { simplifierLoad } from './world/simplify.js';
 import { GPS } from './systems/gps.js';
 import { Halos } from './world/halos.js';
 
@@ -68,6 +70,13 @@ THREE.ShaderChunk.envmap_physical_pars_fragment = THREE.ShaderChunk.envmap_physi
   'return PI * envMapColor.rgb * envMapIntensity;',
   `vec3 irr = PI * envMapColor.rgb * envMapIntensity;
 			return mix( vec3( dot( irr, vec3( 0.2126, 0.7152, 0.0722 ) ) ), irr, 0.3 );`);
+
+// Lamps that are off (the headlight and police strobes by day), out of range, or facing away or
+// shaded (the sun) add nothing, but three.js shades them in full on every pixel. Skip that: same picture.
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin
+  .replaceAll('RE_Direct( directLight,', 'if ( directLight.visible && directLight.color != vec3( 0.0 ) ) RE_Direct( directLight,')
+  .replace('directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap',
+    'directLight.color *= ( directLight.visible && receiveShadow && dot( geometryNormal, directLight.direction ) > 0.0 ) ? getShadow( directionalShadowMap');
 
 async function init() {
   // The traffic-cars pack (vehicle models) loads while the fonts do; it's needed before traffic.
@@ -127,6 +136,7 @@ async function init() {
   await treesLoad;
   const city = buildCity(scene, layout, colliders, renderer);
   await propsLoad;
+  await simplifierLoad;
   await peopleLoad;
   const propField = new PropField(scene, city.props);
   await kitLoad;
@@ -154,6 +164,7 @@ async function init() {
     bakeAO(layout.world, { boxes: colliders.all, trees: city.trees, strips }, DETAIL.lite ? 3 : 2.5);
   }
   const blobs = new BlobShadows(scene);
+  const offscreen = new Offscreen(scene);
   const halos = new Halos(scene, city.lampHeads);
   if (DETAIL.lite) env.maxShadowMap = 1024;
   renderer.shadowMap.autoUpdate = false;
@@ -624,7 +635,9 @@ async function init() {
     adaptResolution(rawDt);
     blobs.update(camera, useBloom);
     halos.update(camera, env.night, signals, useBloom);
+    offscreen.hide(camera);
     if (useBloom) { const c = getComposer(); bloom.strength = 0.1 + env.night * 0.3; c.render(); } else renderer.render(scene, camera);
+    offscreen.restore();
     // A few seconds of drawing the city means this start worked.
     if (bootOk && ++frames > 10 && performance.now() - bootT > 6000) { bootOk(); bootOk = null; }
   };
@@ -706,8 +719,13 @@ async function init() {
     // Vehicles are given to traffic as their body circles (width across, spread along the length),
     // not one circle as wide as the car is long: a car parked on the footpath by a corner used to
     // reach 2 m into the road and stop everything turning past it.
+    // (Parked ones, which is most of them, keep their circles; those beyond traffic's reach are left out.)
+    const reach = traffic.radius + 220;
     const vehObstacles = (v, isPlayer, isCop) => {
-      for (const c of v.circles(v._obsC || (v._obsC = []))) { c.y = v.y; c.isPlayer = isPlayer; c.isCop = isCop; c.parked = !isPlayer && !isCop; world.obstacles.push(c); }
+      if (Math.abs(v.x - world.focus.x) > reach || Math.abs(v.z - world.focus.z) > reach) return;
+      const cs = v._obsC || (v._obsC = []);
+      if (v._obsX !== v.x || v._obsZ !== v.z || v._obsH !== v.heading) { v.circles(cs); v._obsX = v.x; v._obsZ = v.z; v._obsH = v.heading; }
+      for (const c of cs) { c.y = v.y; c.isPlayer = isPlayer; c.isCop = isCop; c.parked = !isPlayer && !isCop; world.obstacles.push(c); }
     };
     if (player.vehicle) vehObstacles(player.vehicle, true, false);
     else if (player.y < 0.05 && !rides.carrying) world.obstacles.push(player);
@@ -800,7 +818,7 @@ async function init() {
   tick();
   // Debug/test hook: advance the simulation without rendering.
   const step = (n = 1, dt = 1 / 60) => { for (let k = 0; k < n; k++) update(dt); };
-  window.__game = { audio, city, kitField, story, metroRide, rides, autoDuty, gangs, pickups, particles, metro, scene, player, traffic, layout, renderer, camera, rig, missions, hud, streetLife, free, input, step, police, env, signals, world, aoUniforms, blobs, halos, get composer() { return getComposer(); } };
+  window.__game = { audio, city, kitField, story, metroRide, rides, autoDuty, gangs, pickups, particles, metro, scene, player, traffic, layout, renderer, camera, rig, missions, hud, streetLife, free, input, step, police, env, signals, world, aoUniforms, blobs, halos, offscreen, get composer() { return getComposer(); } };
 }
 
 // Vehicle-vehicle collisions for free/player/police vehicles against everything else.
