@@ -261,6 +261,7 @@ export class StreetLife {
   // Crowd/stall people become ordinary walkers once disturbed.
   detach(q) {
     if (q.group) q.group.peds = q.group.peds.filter((x) => x !== q);
+    if (q.kind === 'stall') q.group.cool = true; // no new customers until you've been away
     q.kind = 'walker';
     q.L = this.nearestLoop(q.x, q.z);
     q.t = nearestT(q.L, q.x, q.z);
@@ -356,7 +357,8 @@ export class StreetLife {
           p.h.group.rotation.y = s.spread ? (s.face ?? 0) + rand(-0.8, 0.8) : Math.atan2(s.x - p.x, s.z - p.z);
           s.peds.push(p);
         }
-      } else if (!near && s.peds.length) {
+      } else if (!near && (s.peds.length || s.cool)) {
+        s.cool = false;
         for (const p of s.peds) { const i = this.peds.indexOf(p); if (i >= 0) this.freePed(p, i); }
         s.peds = [];
       }

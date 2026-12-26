@@ -329,6 +329,7 @@ export class Player {
     const consider = (o) => { const d = Math.hypot(o.x - this.x, o.z - this.z); if (d < bd) { bd = d; best = o; } };
     for (const p of world.streetLife.peds) if (p.state !== 'down' && p.h.group.visible) consider(p);
     for (const c of world.police?.cops || []) if (c.state !== 'down') consider(c);
+    for (const m of world.gangs?.members || []) if (!m.dead) consider(m);
     return best;
   }
 
