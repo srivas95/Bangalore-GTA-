@@ -505,6 +505,7 @@ export class Player {
 
   finishEnter(v, world) {
     this.vehicle = v;
+    this.knock = 0; // (a blast while climbing in: it only wears off on foot, and until it does there's no getting out)
     v.driver = 'player';
     this.seat(v);
     world.audio?.door(this.doorless(v) ? 'mount' : 'close');
