@@ -262,6 +262,9 @@ export class Audio {
     if (this.master) this.master.gain.value = 0.9 * v;
   }
 
+  // Paused, or in a tab that's been hidden: engines, sirens and rain must not drone on.
+  suspend() { this.ctx?.suspend(); }
+
   start() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -656,7 +659,7 @@ export class Audio {
       if (h.tune) {
         const tune = () => h.tune.forEach((n, k) => this.blastAt(h, n * pitch, h.v * 1.1, k * h.step, h.step * 0.85));
         tune();
-        this.hold = { timer: setInterval(tune, (h.tune.length * h.step + 0.2) * 1000) };
+        this.hold = { timer: setInterval(() => { if (this.ctx.state === 'running') tune(); }, (h.tune.length * h.step + 0.2) * 1000) };
       } else {
         const p = this.play(h.s, { vol: h.v * 1.1, rate: h.p * pitch, loop: BANK[h.s].sustain, verb: 0.15 });
         this.hold = p ? { p } : null;

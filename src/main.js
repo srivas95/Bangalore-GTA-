@@ -511,8 +511,13 @@ async function init() {
   settings.buildPanel(document.getElementById('help'));
   settings.onReset = () => { story.reset(); missions.money = START_MONEY; hud.setMoney(START_MONEY, true); world.garages?.reset?.(); };
   document.getElementById('open-settings').addEventListener('click', () => settings.toggle(true));
+  let liveOn = null;
   settings.onChange((s) => {
-    if (s.liveWeather === false) liveWeather.release(); else { liveWeather.paused = false; liveWeather.t = 0; }
+    // Only when it's this switch that changed: K's monsoon outlasts a turn of the volume slider.
+    if ((s.liveWeather !== false) !== liveOn) {
+      liveOn = s.liveWeather !== false;
+      if (!liveOn) liveWeather.release(); else { liveWeather.paused = false; liveWeather.t = 0; }
+    }
     baseRatio = Math.min(devicePixelRatio, 1.5) * s.resScale;
     dynRes = s.dynamicRes !== false;
     if (!dynRes) dynScale = 1;
@@ -568,7 +573,7 @@ async function init() {
     } else input.lock();
     hud.toggleHelp(false);
     settings.toggle(false);
-    paused = false;
+    paused = input.paused = false;
     if (!started) {
       started = true;
       startBtn.textContent = 'Resume';
@@ -578,7 +583,8 @@ async function init() {
       setTimeout(() => hud.say(touch.enabled ? 'Tip: tap CAR next to the red scooter. Gigs ping your phone.' : 'Tip: grab the red scooter (F). Gigs ping your phone. The monsoon comes when it wants (or press K).', 7), fellBack ? 6500 : 2500);
     }
   };
-  const pause = () => { paused = true; hud.toggleHelp(true); };
+  const pause = () => { paused = input.paused = true; input.endFrame(); audio.suspend(); hud.toggleHelp(true); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else if (!paused) audio.start(); });
   touch.onPause = pause;
   startBtn.addEventListener('click', resume);
   renderer.domElement.addEventListener('click', () => { if (!paused && !touch.enabled) input.lock(); });
@@ -624,7 +630,8 @@ async function init() {
     if (elapsed > 3) world.initialFill = false;
 
     if (input.hit('KeyM')) hud.toggleMap();
-    if (input.hit('KeyR')) { radioOn = !radioOn; hud.say(radioOn ? 'Radio on' : 'Radio off', 1.2); }
+    // (Shift+R reloads.)
+    if (input.hit('KeyR') && !(input.down('ShiftLeft') && !player.vehicle && WEAPONS[player.weapon].kind === 'gun')) { radioOn = !radioOn; hud.say(radioOn ? 'Radio on' : 'Radio off', 1.2); }
     if (input.hit('KeyK')) { liveWeather.paused = true; liveWeather.release(); env.setRain(!env.raining); hud.say(env.raining ? 'Dark clouds roll in over Bengaluru…' : 'The rain eases off.', 2.5); }
     if (input.hit('KeyT') && !metroRide.active && !rides.active) { env.timeScale = env.timeScale > 1 ? 1 : 30; hud.say(env.timeScale > 1 ? 'Time ×30' : 'Time normal', 1.5); }
     if (input.hit('KeyO')) togglePerf();
