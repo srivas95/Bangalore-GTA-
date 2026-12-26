@@ -2,6 +2,7 @@
 // shadows off (phones) and look grounded with them on. One instanced draw for all of them.
 // Anything added straight to the scene with userData.blob = { w, l } gets one.
 import * as THREE from 'three';
+import { uploadFirst } from './halos.js';
 
 // A black quad whose opacity falls off towards a rounded-rectangle edge (a car's shadow runs its
 // whole length). Built on MeshBasicMaterial so it renders the same with or without bloom.
@@ -64,6 +65,7 @@ export class BlobShadows {
       if (n >= max) break;
     }
     mesh.count = n;
-    mesh.instanceMatrix.needsUpdate = true;
+    mesh.visible = n > 0;
+    if (n) uploadFirst(mesh.instanceMatrix, n);
   }
 }
