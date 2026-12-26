@@ -6,7 +6,8 @@ conversations. Start by reading it, then `README.md` (what the game has) and `do
 ## 1. Where things stand
 
 - **Repo:** `srivas95/Bangalore-GTA-`. **Working branch:** `claude/clever-carson-z0m3zn` (all work
-  below is pushed there; nothing is merged into `main` yet and no PR has been opened).
+  below up to history item 6 is there; nothing is merged into `main` yet). Items 7 and 8 are on
+  `claude/wonderful-sagan-9jmtgh`, open as PR #1 into it.
 - **Version:** 0.11.0 (`package.json`, `apps/desktop`, `apps/mobile`, Android `versionCode 13`,
   service-worker cache `namma-bengaluru-v9` in `public/sw.js`). Bump all of these together.
 - **CI:** `.github/workflows/build-apps.yml` ("Build apps") builds the web bundle, a Windows exe
@@ -272,7 +273,7 @@ The game is tested in headless Chromium with software WebGL (SwiftShader), drive
 | `layout-stats.mjs` | Node: block/edge counts and zones for the current map (fast; no browser) |
 | `landmark-placement.mjs` | Node: where each landmark landed vs its real site, NICE Road dead ends, roads inside the airport/air base |
 | `handling-bench.mjs` | Node: physics bench (turning radius and g, 0–100, braking, handbrake, slalom) per type: `node tools/headless/handling-bench.mjs "" hatch sedan suv` |
-| `traffic.mjs` | Rush-hour minute at two spots (`SPOTS=0,40`): overlaps, deep overlaps, crashes, average speed, jammed vehicles and why |
+| `traffic.mjs` | Rush-hour minute at two spots (`SPOTS=0,40`): overlaps, deep overlaps, crashes, average speed, jammed vehicles and why. Traffic's random numbers are seeded, so runs at one spot replay similar jams: compare builds over many spots. Now and then two vehicles overlap deeply 130-140 m away, in old builds too |
 | `smoke.mjs` | Plays a bit of everything (vehicles, weapons, police, garages, metro, rides, story, settings, reload, a soak) and fails on exceptions, NaN positions and leaks. `GAME_URL`, `QS`, `TOUCH=1`, `BLOCK=1` (no models load), `ONLY=police,story`: split it, a full run takes over 15 minutes here |
 | `bus-ride.mjs`, `auto-hail.mjs` | Take a BMTC bus; wave down autos at several roadsides and ride |
 | `police-nav.mjs` | 8 Hoysalas route to a standing player; compares against the old physics in `oldstep.json` |
@@ -328,7 +329,7 @@ lock, 0–100 km/h 5.3 s, 26.7 m from 100 km/h.
    (`public/models/vehicle-parts.glb`) fall back to the primitive wheels if they fail to load.
 10. **Frame cost:** the largest triangle costs left are `stone` (parapets; simplifying them barely
    helps) and the roof tanks. Nothing has been measured on a real GPU or phone. A jump of the
-   camera (a respawn) bakes the far trees at once, 15-60 ms.
+   camera (a respawn) bakes the far trees at once, 15-60 ms; driving fast, an odd frame takes 5-10 ms.
 
 11. **Known and left alone** (design choices): explosions don't hurt police or gangs; touchscreen
    laptops get the touch controls; a respray changes nothing on pack vehicles and autos; stolen cars
