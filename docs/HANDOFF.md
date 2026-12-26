@@ -61,7 +61,8 @@ settings) selects the phone detail level.
 | `src/entities/vehicle.js` | **Vehicle physics** (San Andreas-style handling table), damage, fire, visuals |
 | `src/entities/vehicleModels.js`, `carBodies.js`, `liveries.js` | Vehicle types (`VEHICLE_TYPES`), builders, real Indian car models (`CAR_MODELS`, `TYPE_MODELS`), liveries |
 | `src/entities/packVehicles.js` | The traffic-cars pack (`public/models/traffic-cars.glb`, built by `tools/models/prepare_traffic_cars.py`): `PACK_TYPES` maps each pack vehicle to a game type, `PACK_SHARE` how often a type uses the pack; each vehicle is baked at load into one skinned mesh (wheel bones) with one atlas material |
-| `src/world/trees.js` | The Blender trees (`public/models/trees.glb`, built by `tools/models/build_trees.py`): species choice per placement, static far instancing per chunk, dynamic near instancing |
+| `src/world/trees.js` | The Blender trees (`public/models/trees.glb`, built by `tools/models/build_trees.py`): species choice per placement, one baked far mesh per chunk (a little of it every frame), dynamic near instancing |
+| `src/world/simplify.js`, `offscreen.js` | Detail levels: `weld` (shared corners), `coarse` (a shorter index over the same vertices, from the simplifier that ships with three.js); `Offscreen` hides vehicles and people out of view during a render and picks vehicle levels |
 | `src/world/kit.js` | The building kit (`public/models/building-kit.glb`, `tools/models/build_kit.py`): `KitStore` of every building, `generate` (pieces from the facade layout), `KitField` (instanced, nearest buildings) |
 | `src/entities/vehicleParts.js` | Wheels and wing mirrors for the game's own vehicles (`public/models/vehicle-parts.glb`, `tools/models/build_vehicle_parts.py`): `part` (light `_lo` versions on lite, mirrored copies for the -x side), `tyre` (bead moved to the rim size); `vehicleModels.js` `VB.wheel` and `RIMS` use them |
 | `src/world/props.js` | Poly Haven street props (`public/models/street-props.glb`, `tools/models/prepare_polyhaven.py`); `city.js` `streetProps()` lays them out, one instanced mesh per kind holds the nearest |
@@ -110,6 +111,13 @@ settings) selects the phone detail level.
   descriptive commit messages that say what changed and why, with numbers where tests were run;
   never put AI model names in code, comments or commits.
 
+- **Removing things for good:** a vehicle needs `v.dispose()`, a person `disposeHuman(h)`, or their
+  GPU memory leaks. `v.temp = true` means "tidy away when far off"; taking the vehicle clears it.
+- **Detail levels** share the full model's vertices or bones. A person's bones hang from
+  `human.group`, not from the detailed mesh, so what's in their hands shows at every level. A new
+  skinned vehicle must go through `skipSkinnedWhenHidden`. Something that moves but should cast into
+  the cached sun shadow (the cows) needs `userData.blob.casts`.
+- **Pausing:** `input.paused` must follow the pause state, or keys pressed meanwhile act on resume.
 - **Pack vehicles** have `model.pack` set and no `model.color` (garage resprays skip them). A new
   pack vehicle needs a `PACK_TYPES` entry; a pack-only type needs a procedural fallback in
   `buildVehicleModel` (used if the GLB fails to load). `opts.pack` (template name) forces one.
@@ -229,6 +237,21 @@ settings) selects the phone detail level.
    2,361 on full (+29%, ~90 k over the traffic); draw calls per vehicle unchanged. Previews:
    `docs/vehicle-parts.png`, `docs/vehicle-parts-ingame.png`; `vehicle-shots.mjs` now adds a low
    look at the kerb-side wheels and the procedural taxi, auto, bikes, scooter, lorry and tempo.
+8. **Frame rate and bug check (done, same branch):** "improve the games FPS by around 10? Also do a
+   full error and bug check across, and fix any you see."
+   **Frame cost** (`frame-cost.mjs`, JavaScript ms per frame, old vs new; the container has no GPU,
+   so no real frame rate has been measured): full detail street 20.0 vs 12.1, spawn 18.2 vs 8.1,
+   avenue 13.4 vs 8.5, night 19.2 vs 9.4; lite 15.3 vs 8.2, 12.1 vs 7.3, 8.6 vs 6.2, 16.5 vs 9.1.
+   Triangles -24 to -48% on full and -19 to -43% on lite, draws about -10 to -14%. From vehicle
+   levels at 16/45/100 m (one plain mesh with its riders baked in from 45 m, so wheels don't turn
+   beyond that), people at 14/30/65 m, props at 14 m, vehicles and people out of view skipped, far
+   trees baked into one mesh per chunk, and cheaper traffic look-ahead (same driving).
+   **Bugs:** see the commits between `3732b3e` and `a465e34`. The main ones: garages sold on credit;
+   a blast while climbing into a vehicle locked you in it; shot or blown-up traffic drove on; the
+   garage menu, metro ride and arrests carried on after dying; MISSION FAILED never showed; a
+   Hoysala with a dead crew kept the wanted level up; keys pressed while paused acted on resume;
+   weapons vanished beyond 14 m; police cars and constables leaked GPU memory; trains hit you on
+   the platform or a flyover above; closing the page while loading counted as a crash.
 
 ## 7. Testing (headless)
 
@@ -250,11 +273,13 @@ The game is tested in headless Chromium with software WebGL (SwiftShader), drive
 | `landmark-placement.mjs` | Node: where each landmark landed vs its real site, NICE Road dead ends, roads inside the airport/air base |
 | `handling-bench.mjs` | Node: physics bench (turning radius and g, 0–100, braking, handbrake, slalom) per type: `node tools/headless/handling-bench.mjs "" hatch sedan suv` |
 | `traffic.mjs` | Rush-hour minute at two spots (`SPOTS=0,40`): overlaps, deep overlaps, crashes, average speed, jammed vehicles and why |
+| `smoke.mjs` | Plays a bit of everything (vehicles, weapons, police, garages, metro, rides, story, settings, reload, a soak) and fails on exceptions, NaN positions and leaks. `GAME_URL`, `QS`, `TOUCH=1`, `BLOCK=1` (no models load), `ONLY=police,story`: split it, a full run takes over 15 minutes here |
 | `bus-ride.mjs`, `auto-hail.mjs` | Take a BMTC bus; wave down autos at several roadsides and ride |
 | `police-nav.mjs` | 8 Hoysalas route to a standing player; compares against the old physics in `oldstep.json` |
 | `views.mjs` | Screenshots from fixed lat/lon camera positions (`VIEWS=kbs_aerial,cubbon_aerial,...`) |
 | `landmark-shots.mjs`, `vehicle-shots.mjs` | Close-ups of every landmark / every car model and type (front, rear, a low look at the kerb-side wheels; `PARTS=0` for the primitive wheels, `NOCENSUS=1`, `DETAIL=full`) |
 | `traffic-stats.mjs` | Fills the streets for a minute: triangles of the game's own vehicles and the pack's, then the street both ways with draws, triangles, render ms (`PARTS=0`, `DETAIL=full`) |
+| `frame-cost.mjs` | Draws, triangles and JavaScript ms per frame in four seeded scenes, to compare two builds (`URL`, `DETAIL`, `OUT` for screenshots). Run them back to back: the times move with the machine's load, the counts don't |
 | `tree-shots.mjs` | Trees in parks, on an avenue, by a lake, in the countryside, over the city; draws, triangles, render ms (`TREES=0` for the old trees, `DETAIL=full`, `ONLY=cubbon,avenue`) |
 | `kit-shots.mjs` | Facades of each style and a street with the building kit; draws, triangles, render ms, pieces drawn (`KIT=0` without it) |
 | `people-shots.mjs` | Crowd shots, a close row of pedestrians, the player; draws, triangles, render ms (`PEOPLE=0` for the old people) |
@@ -296,15 +321,19 @@ lock, 0–100 km/h 5.3 s, 26.7 m from 100 km/h.
    owner's decision).
 8. When ready: open a PR from `claude/clever-carson-z0m3zn` to `main`.
 9. People come from `public/models/people.glb` and trees from `public/models/trees.glb` (history
-   item 7); each falls back to the old procedural models if its file fails to load. The trees add
-   ~40-60 draw calls (one static mesh per species per chunk); a shared far-away mesh for the
-   broadleaf species, tinted per instance, would bring that back down. The building kit
+   item 7); each falls back to the old procedural models if its file fails to load. The building kit
    (`public/models/building-kit.glb`) is skipped if it fails to load. It dresses front faces
    only. No `heritage` buildings come out of `building()` in the current map (only `buildGov` asks
    for them), so the kit's cornices only show if that changes. The vehicle parts
    (`public/models/vehicle-parts.glb`) fall back to the primitive wheels if they fail to load.
-   Vehicles have no LOD: a far version of each built with the `_lo` parts (or the old wheels) and
-   swapped beyond ~60 m would win back most of the +29% wheel triangles on full detail.
+10. **Frame cost:** the largest triangle costs left are `stone` (parapets; simplifying them barely
+   helps) and the roof tanks. Nothing has been measured on a real GPU or phone. A jump of the
+   camera (a respawn) bakes the far trees at once, 15-60 ms.
+
+11. **Known and left alone** (design choices): explosions don't hurt police or gangs; touchscreen
+   laptops get the touch controls; a respray changes nothing on pack vehicles and autos; stolen cars
+   are never tidied away; an auto you hired drives on with a dead engine after a crash; dead riders
+   stay on scooters; taking an empty Hoysala isn't a crime. `Wanted` and `world.onGangDown` are unused.
 
 ## 9. Prompt to start a new session
 
