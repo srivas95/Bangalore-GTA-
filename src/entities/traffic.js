@@ -367,7 +367,7 @@ export class Traffic {
     const list = this.pool.get(a.v.type) || [];
     if (list.length < 30) { list.push(a.v); this.pool.set(a.v.type, list); }
     else {
-      a.v.group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.skeleton?.dispose(); } });
+      a.v.dispose();
     }
   }
 

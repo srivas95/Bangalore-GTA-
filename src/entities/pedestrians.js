@@ -622,6 +622,6 @@ function makeCow() {
   const g = new THREE.Group();
   g.add(body, head);
   g.userData.head = head;
-  g.userData.blob = { w: 1.3, l: 2.6 };
+  g.userData.blob = { w: 1.3, l: 2.6, casts: true };
   return g;
 }

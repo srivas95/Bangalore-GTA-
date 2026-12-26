@@ -66,6 +66,9 @@ const RIMS = {
 };
 
 export const vehicleMaterial = makePbrMaterial({ envMapIntensity: 1.15 });
+// The same finish for vehicles drawn as plain meshes, far away (Vehicle.setLod): a material used
+// on both skinned and plain meshes would switch shader programs back and forth all frame.
+export const farVehicleMaterial = makePbrMaterial({ envMapIntensity: 1.15 });
 
 const G = {
   box: new THREE.BoxGeometry(1, 1, 1),
@@ -166,7 +169,7 @@ class VB {
       group.add(decalMesh);
     }
     const wheels = this.wheels.map((w) => ({ steer: w.steerIdx >= 0 ? this.bones[w.steerIdx] : null, spin: this.bones[w.spinIdx], r: w.r }));
-    return { group, mesh, decalMesh, wheels, spec, body: group, ...extra };
+    return { group, mesh, decalMesh, wheels, spec, body: group, farMaterial: farVehicleMaterial, ...extra };
   }
 }
 

@@ -42,6 +42,8 @@ import { POLICE_STATIONS as PS, HOSPITALS as HS, SPAWN, WORLD, CBD, geo } from '
 import { DETAIL, setDetail } from './world/detail.js';
 import { bakeAO, aoUniforms } from './world/ao.js';
 import { BlobShadows } from './world/blobs.js';
+import { Offscreen } from './world/offscreen.js';
+import { simplifierLoad } from './world/simplify.js';
 import { GPS } from './systems/gps.js';
 import { Halos } from './world/halos.js';
 
@@ -132,6 +134,7 @@ async function init() {
   await treesLoad;
   const city = buildCity(scene, layout, colliders, renderer);
   await propsLoad;
+  await simplifierLoad;
   await peopleLoad;
   const propField = new PropField(scene, city.props);
   await kitLoad;
@@ -159,6 +162,7 @@ async function init() {
     bakeAO(layout.world, { boxes: colliders.all, trees: city.trees, strips }, DETAIL.lite ? 3 : 2.5);
   }
   const blobs = new BlobShadows(scene);
+  const offscreen = new Offscreen(scene);
   const halos = new Halos(scene, city.lampHeads);
   if (DETAIL.lite) env.maxShadowMap = 1024;
   renderer.shadowMap.autoUpdate = false;
@@ -610,7 +614,9 @@ async function init() {
     adaptResolution(rawDt);
     blobs.update(camera, useBloom);
     halos.update(camera, env.night, signals, useBloom);
+    offscreen.hide(camera);
     if (useBloom) { const c = getComposer(); bloom.strength = 0.1 + env.night * 0.3; c.render(); } else renderer.render(scene, camera);
+    offscreen.restore();
     // A few seconds of drawing the city means this start worked.
     if (bootOk && ++frames > 10 && performance.now() - bootT > 6000) { bootOk(); bootOk = null; }
   };
@@ -787,7 +793,7 @@ async function init() {
   tick();
   // Debug/test hook: advance the simulation without rendering.
   const step = (n = 1, dt = 1 / 60) => { for (let k = 0; k < n; k++) update(dt); };
-  window.__game = { audio, city, kitField, story, metroRide, rides, autoDuty, gangs, pickups, particles, metro, scene, player, traffic, layout, renderer, camera, rig, missions, hud, streetLife, free, input, step, police, env, signals, world, aoUniforms, blobs, halos, get composer() { return getComposer(); } };
+  window.__game = { audio, city, kitField, story, metroRide, rides, autoDuty, gangs, pickups, particles, metro, scene, player, traffic, layout, renderer, camera, rig, missions, hud, streetLife, free, input, step, police, env, signals, world, aoUniforms, blobs, halos, offscreen, get composer() { return getComposer(); } };
 }
 
 // Vehicle-vehicle collisions for free/player/police vehicles against everything else.
