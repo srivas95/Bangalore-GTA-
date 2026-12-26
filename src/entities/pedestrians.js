@@ -538,7 +538,12 @@ export class StreetLife {
     const { focus, audio } = world;
     for (let i = this.cows.length - 1; i >= 0; i--) {
       const c = this.cows[i];
-      if (Math.hypot(c.x - focus.x, c.z - focus.z) > 380) { this.scene.remove(c.group); this.cows.splice(i, 1); continue; }
+      if (Math.hypot(c.x - focus.x, c.z - focus.z) > 380) {
+        this.scene.remove(c.group);
+        c.group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+        this.cows.splice(i, 1);
+        continue;
+      }
       c.timer -= dt;
       if (c.timer <= 0) {
         c.moving = !c.moving && rng() < 0.5;

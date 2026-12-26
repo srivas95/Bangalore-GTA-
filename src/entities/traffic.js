@@ -364,9 +364,7 @@ export class Traffic {
     a.v.repair(); // back to the pool showroom-fresh
     const list = this.pool.get(a.v.type) || [];
     if (list.length < 30) { list.push(a.v); this.pool.set(a.v.type, list); }
-    else {
-      a.v.group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.skeleton?.dispose(); } });
-    }
+    else a.v.dispose();
   }
 
   findAgent(vehicle) {
@@ -594,10 +592,11 @@ export class Traffic {
     v.temp = false; v.cleared = false; v.clearTo = null; v.restT = 0;
     v.siren = false;
     v.vx = v.vz = v.angVel = 0;
+    const list = this.pool.get(v.type) || [];
+    if (list.length >= 30) { v.dispose(); return; }
     v.repair();
     if (!v.rider) v.addRider(rng);
-    const list = this.pool.get(v.type) || [];
-    if (list.length < 30) { list.push(v); this.pool.set(v.type, list); }
+    list.push(v); this.pool.set(v.type, list);
   }
 
   update(dt, world) {

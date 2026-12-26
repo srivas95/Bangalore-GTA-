@@ -266,7 +266,8 @@ export function createHuman(opts = {}, r = Math.random) {
 // Free what belongs to one person (the shared geometry stays).
 export function disposeHuman(h) {
   h.mesh.skeleton?.dispose();
-  h.mesh.material?.dispose();
+  if (h.lodMesh) h.mesh.material.dispose();
+  else h.mesh.geometry.dispose(); // the primitive people: their own mesh, one material for all
 }
 
 // ---------------------------------------------------------------- primitives (fallback)

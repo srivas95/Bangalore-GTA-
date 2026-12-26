@@ -1,7 +1,7 @@
 // A drivable vehicle: arcade physics, static collision, flood water, visuals (wheels, lean, lights).
 import * as THREE from 'three';
 import { buildVehicleModel, VEHICLE_TYPES } from './vehicleModels.js';
-import { createHuman, poseSit } from './human.js';
+import { createHuman, disposeHuman, poseSit } from './human.js';
 
 let nextId = 1;
 
@@ -168,8 +168,22 @@ export class Vehicle {
   }
 
   removeRider() {
-    if (this.rider) { this.group.remove(this.rider.group); this.rider = null; }
-    if (this.pillion) { this.group.remove(this.pillion.group); this.pillion = null; }
+    if (this.rider) { this.group.remove(this.rider.group); disposeHuman(this.rider); this.rider = null; }
+    if (this.pillion) { this.group.remove(this.pillion.group); disposeHuman(this.pillion); this.pillion = null; }
+  }
+
+  // Gone for good: free what only this vehicle has on the GPU. (Call it once off the scene.)
+  dispose() {
+    this.removeRider();
+    const { mesh, decalMesh, pack } = this.model;
+    // Pack vehicles share everything but positions and colours with the others of their model.
+    if (pack) {
+      mesh.geometry.setIndex(null);
+      for (const k of Object.keys(mesh.geometry.attributes)) if (k !== 'position' && k !== 'color') mesh.geometry.deleteAttribute(k);
+    }
+    mesh.geometry.dispose();
+    mesh.skeleton.dispose();
+    decalMesh?.geometry.dispose();
   }
 
   // Collision circles along the body (the out array and its objects are reused).

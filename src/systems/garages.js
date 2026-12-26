@@ -276,7 +276,10 @@ export class Garages {
   deliver(rec, site, announce) {
     // An earlier delivery of the same vehicle is towed away.
     const old = this.live.get(rec);
-    if (old && old !== this.world.player.vehicle) { this.scene.remove(old.group); const i = this.world.free?.indexOf(old); if (i >= 0) this.world.free.splice(i, 1); }
+    if (old && old !== this.world.player.vehicle) {
+      const i = this.world.free.indexOf(old);
+      if (i >= 0) { this.world.free.splice(i, 1); this.scene.remove(old.group); old.dispose(); }
+    }
     const heading = Math.atan2(site.ux, site.uz);
     const x = site.bay.x + site.ux * 6, z = site.bay.z + site.uz * 6;
     const v = this.world.park(rec.type, x, z, heading, { color: rec.color, model: rec.model || (rec.type === 'scooter' ? 'activa' : undefined) }); // older saves: a petrol Activa

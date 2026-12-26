@@ -1,7 +1,7 @@
 // The player: walking, running, jumping, punching, kicking, swimming through floods,
 // and getting in and out of any vehicle.
 import * as THREE from 'three';
-import { createHuman, animateWalk, poseIdle, poseSit, posePunch, poseKick, poseDown, poseLathi, poseSwing, poseAim, poseFight, poseEnterCar, poseMount } from './human.js';
+import { createHuman, disposeHuman, animateWalk, poseIdle, poseSit, posePunch, poseKick, poseDown, poseLathi, poseSwing, poseAim, poseFight, poseEnterCar, poseMount } from './human.js';
 import { LINES } from '../config.js';
 import { WEAPONS, WEAPON_ORDER, equip, muzzle, raycast } from '../systems/weapons.js';
 
@@ -58,6 +58,7 @@ export class Player {
     h.group.visible = old.group.visible;
     const parent = old.group.parent;
     if (parent) { parent.add(h.group); parent.remove(old.group); }
+    disposeHuman(old);
     this.human = h;
     if (this.vehicle) poseSit(h);
     if (this.weapon) this.select(this.weapon);
