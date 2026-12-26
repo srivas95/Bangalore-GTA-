@@ -445,7 +445,7 @@ async function init() {
   };
   world.onPlayerDown = () => {
     if (pending) return;
-    if (police.level > 0 && police.cops.some((c) => Math.hypot(c.x - player.x, c.z - player.z) < 3)) return world.onBusted();
+    if (police.level > 0 && police.cops.some((c) => c.state !== 'down' && Math.hypot(c.x - player.x, c.z - player.z) < 3)) return world.onBusted();
     const bill = Math.min(missions.money, Math.max(200, Math.round(missions.money * 0.1)));
     missions.addMoney(-bill);
     hud.showScreen('WASTED', `Hospital bill: ₹${bill}. Bengaluru is not for the faint-hearted.`, '#e03a2a');
@@ -470,14 +470,19 @@ async function init() {
   const respawn = () => {
     const p = nearestOf(pending.list, player.pos);
     if (player.vehicle) player.exitVehicle(world, true);
+    // Caught climbing into something already taken out of the traffic: it's left there, empty.
+    const half = player.transition?.kind === 'in' && player.transition.v;
+    if (half && !free.includes(half)) { half.temp = true; free.push(half); }
+    if (garages.menu) garages.close();
     rides.abort(world);
+    metroRide.abort();
     player.respawn(p.x, p.z);
     police.reset();
     missions.job && missions.fail('You missed the job.');
+    hud.hideScreen();
     story.active && story.fail(pending.list === HOSPITALS ? 'You were wasted.' : 'You were busted.');
     rig.first = true;
     world.reseed();
-    hud.hideScreen();
     hud.toast(p.name, 'Bengaluru');
     pending = null;
   };
@@ -635,7 +640,7 @@ async function init() {
     for (const u of police.units) world.vehicles.push(u.v);
 
     // Namma Metro: entrances on the street, and the ride itself.
-    const entrance = !player.vehicle && !pending && !metroRide.active && !rides.active ? metroRide.nearEntrance(player.pos) : null;
+    const entrance = !player.vehicle && !pending && !metroRide.active && !rides.active && !player.transition && !garages.menu ? metroRide.nearEntrance(player.pos) : null;
     if (entrance && input.hit('KeyE')) { input.pressed.delete('KeyE'); metroRide.open(entrance, world); }
     // BMTC shelters (E) and waving down an auto (H), on foot.
     const onFoot = !player.vehicle && !pending && !metroRide.active && !rides.active && !player.transition && !garages.menu;

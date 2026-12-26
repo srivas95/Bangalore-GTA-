@@ -155,9 +155,12 @@ export class HUD {
     this.el.screenTitle.style.color = colour;
     this.el.screenSub.textContent = sub;
     this.el.screen.classList.add('show');
+    return (this.screenId = (this.screenId || 0) + 1);
   }
 
-  hideScreen() {
+  // With the number showScreen gave: only if nothing else has been put up since.
+  hideScreen(id) {
+    if (id !== undefined && id !== this.screenId) return;
     this.el.screen.classList.remove('show');
   }
 

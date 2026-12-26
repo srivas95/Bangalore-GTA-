@@ -129,6 +129,15 @@ export class MetroRide {
     this.state = null;
   }
 
+  // Arrested or knocked out mid-trip: drop it all. (The caller puts the player somewhere.)
+  abort() {
+    if (!this.state) return;
+    this.close();
+    this.trip = this.train = null;
+    this.banner.classList.remove('show');
+    this.tunnel.style.opacity = 0;
+  }
+
   // ---------- platform ----------
   get leg() { return this.trip.legs[this.trip.leg]; }
 

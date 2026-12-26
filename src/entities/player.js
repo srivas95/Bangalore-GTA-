@@ -552,6 +552,7 @@ export class Player {
     this.scene.add(this.human.group);
     this.human.group.visible = true;
     this.human.group.rotation.set(0, 0, 0);
+    if (this.human.weaponMesh) this.human.weaponMesh.visible = true; // (hidden while getting into something)
     this.x = x; this.z = z; this.y = 0.15; this.vy = 0;
     this.health = 100; this.dead = false; this.knock = 0; this.attack = null; this.kx = this.kz = 0;
     this.transition = null;

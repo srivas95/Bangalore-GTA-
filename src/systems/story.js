@@ -598,8 +598,8 @@ export class Story {
     this.gigs.addMoney(def.reward);
     this.audio.cash?.();
     this.hud.mission(null);
-    this.hud.showScreen('MISSION PASSED', `${def.title} · +₹${def.reward.toLocaleString('en-IN')}`, '#f0c040');
-    setTimeout(() => this.hud.hideScreen(), 3500);
+    const id = this.hud.showScreen('MISSION PASSED', `${def.title} · +₹${def.reward.toLocaleString('en-IN')}`, '#f0c040');
+    setTimeout(() => this.hud.hideScreen(id), 3500);
     def.after?.(this);
     this.armed = false;
     this.save();
@@ -611,8 +611,8 @@ export class Story {
     this.cleanup();
     this.hud.mission(null);
     this.armed = false;
-    this.hud.showScreen('MISSION FAILED', reason || def.title, '#e05050');
-    setTimeout(() => this.hud.hideScreen(), 3000);
+    const id = this.hud.showScreen('MISSION FAILED', reason || def.title, '#e05050');
+    setTimeout(() => this.hud.hideScreen(id), 3000);
   }
 
   cleanup() {
