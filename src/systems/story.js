@@ -50,7 +50,7 @@ const talk = (lines) => ({
   },
   update(dt, c) {
     this.t -= dt;
-    if (this.t <= 0 || c.input.hit('Enter', 'KeyE')) this.next(c);
+    if (this.t <= 0) this.next(c); // (E or Enter skips: see skipTalk)
     if (this.i >= lines.length) return 'done';
   },
   objective: null,
@@ -528,7 +528,7 @@ export class Story {
     try {
       const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
       if (!s) return;
-      this.done = s.done || [];
+      this.done = Array.isArray(s.done) ? s.done : [];
       // In the middle of Act III you're Vinay.
       if (this.done.includes('vinay') && !this.done.includes('deal')) { this.look = 'vinay'; setTimeout(() => this.world.player.setLook(VINAY), 0); }
       // Story progress carries over; money doesn't: every game starts with START_MONEY in your pocket.
@@ -541,6 +541,7 @@ export class Story {
   }
 
   reset() {
+    if (this.active) { this.cleanup(); this.hud.mission(null); }
     this.done = [];
     if (this.look === 'vinay') { this.look = 'raghu'; this.world.player.setLook(RAGHU); }
     try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
@@ -619,21 +620,40 @@ export class Story {
     const a = this.active;
     const tgt = a.vars.target && this.world.traffic.findAgent(a.vars.target);
     if (tgt) tgt.keep = false;
+    // The mission's lorry is tidied away later (or a retry parks a second one in the first).
+    const lorry = a.vars.lorry;
+    if (lorry && this.world.player.vehicle !== lorry) lorry.temp = true;
     for (const m of this.world.gangs.members.slice()) if (m.crew && m.crew.startsWith(a.def.id + ':')) this.world.gangs.remove(m);
     this.marker.hide();
     this.active = null;
     this.gigs.paused = false;
   }
 
+  // A text on the phone, unless a gig offer is on its screen.
+  message(html) {
+    if (this.gigs.offer) return;
+    this.hud.phone(html);
+    setTimeout(() => { if (!this.gigs.offer) this.hud.phone(null); }, 4000);
+  }
+
+  // While someone's talking, E and Enter mean "go on", not "get in" or "get out" as well.
+  skipTalk(input) {
+    const st = this.active?.step;
+    if (!st?.next || !input.hit('Enter', 'KeyE')) return;
+    input.pressed.delete('Enter'); input.pressed.delete('KeyE');
+    st.t = 0;
+  }
+
   update(dt, input) {
     const t = performance.now() / 1000;
+    this.hint = '';
     this.marker.update(t);
     this.giver.update(t);
     const pl = this.world.player;
     // Daily collections once Majestic is yours.
     if (this.done.includes('majestic')) {
       this.collectT -= dt;
-      if (this.collectT <= 0) { this.collectT = 120; const n = 150 + Math.round(Math.random() * 100); this.gigs.addMoney(n); this.hud.phone(`<b>📱 Chikka</b><br>Collections from Majestic: ₹${n}`); setTimeout(() => this.hud.phone(null), 4000); }
+      if (this.collectT <= 0) { this.collectT = 120; const n = 150 + Math.round(Math.random() * 100); this.gigs.addMoney(n); this.message(`<b>📱 Chikka</b><br>Collections from Majestic: ₹${n}`); }
     }
     if ((this.saveT -= dt) <= 0) { this.saveT = 30; this.save(); }
     if (!this.active) {
@@ -645,7 +665,7 @@ export class Story {
       if (d > 8) this.armed = true;
       const near = this.armed && d < 2.6 && (!pl.vehicle || pl.vehicle.speed < 3);
       if (near && !pl.dead && this.world.police.level === 0) this.start(m);
-      else if (near && this.world.police.level > 0) this.hud.prompt('Lose the police first');
+      else if (near && this.world.police.level > 0) this.hint = 'Lose the police first';
       return;
     }
     const a = this.active;

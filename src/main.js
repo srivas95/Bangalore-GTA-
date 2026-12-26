@@ -635,6 +635,7 @@ async function init() {
     if (input.hit('KeyK')) { liveWeather.paused = true; liveWeather.release(); env.setRain(!env.raining); hud.say(env.raining ? 'Dark clouds roll in over Bengaluru…' : 'The rain eases off.', 2.5); }
     if (input.hit('KeyT') && !metroRide.active && !rides.active) { env.timeScale = env.timeScale > 1 ? 1 : 30; hud.say(env.timeScale > 1 ? 'Time ×30' : 'Time normal', 1.5); }
     if (input.hit('KeyO')) togglePerf();
+    if (!garages.menu && !metroRide.active && !rides.blocking) story.skipTalk(input);
 
     // Rush hour is real.
     const h = env.hour;
@@ -730,6 +731,7 @@ async function init() {
     if (metroRide.active || garages.menu || rides.blocking) hud.prompt('');
     else if (rides.active) hud.prompt('Q  Give up waiting');
     else if (garages.nearStall) { /* the garage set its own prompt */ }
+    else if (story.hint) hud.prompt(story.hint);
     else if (entrance) hud.prompt(`E  Namma Metro · ${entrance.st.en}`);
     else if (shelter) hud.prompt(`E  BMTC bus stop · ${shelter.name}`);
     else if (!player.vehicle && !pending) {
