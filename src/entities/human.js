@@ -246,11 +246,12 @@ export function createHuman(opts = {}, r = Math.random) {
   hi.bind(skel);
   const lo = new THREE.SkinnedMesh(loE.geometry, mat);
   lo.bind(skel, hi.bindMatrix);
+  const group = new THREE.Group();
+  group.add(bones[0]); // not under `hi`: hidden with it at a distance, a weapon in the hand would vanish
   for (const [m, e] of [[hi, hiE], [lo, loE]]) { m.boundingSphere = e.sphere; m.castShadow = false; m.receiveShadow = false; }
   const lod = new THREE.LOD();
   lod.addLevel(hi, 0);
   lod.addLevel(lo, LOD_NEAR, 0.1);
-  const group = new THREE.Group();
   group.add(lod);
   group.userData.blob = { w: 1.2, l: 1.2 };
   group.updateMatrixWorld = skipWhenHidden;
