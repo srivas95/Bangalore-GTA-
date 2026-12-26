@@ -918,6 +918,7 @@ export function buildCity(scene, layout, colliders, renderer) {
   B.buildAll(mats, group, {
     junction: { castShadow: false }, zebra: { castShadow: false }, grass: { castShadow: false }, plaza: { castShadow: false },
     signs: { castShadow: false }, glow: { castShadow: false }, sidewalk: { castShadow: false },
+    metal: { far: FAR_ERR },
   });
   for (const m of group.children) if (m.name.startsWith('road_')) m.castShadow = false;
 
@@ -943,7 +944,11 @@ export function buildCity(scene, layout, colliders, renderer) {
     if (camera && (cullT -= dt) <= 0) {
       cullT = 0.25;
       const px = camera.position.x, pz = camera.position.z, far = (camera.far > 900 ? 900 : camera.far);
-      for (const m of cullable) m.visible = Math.hypot(m.userData.c.x - px, m.userData.c.z - pz) - m.userData.r < (m.userData.near || far);
+      for (const m of cullable) {
+        const u = m.userData, d = Math.hypot(u.c.x - px, u.c.z - pz) - u.r;
+        m.visible = d < (u.near || far);
+        if (u.shapes) m.geometry = u.shapes[d > FAR_FROM ? 1 : 0];
+      }
     }
   };
   // Drive night glow and rain wetness from the environment system.
@@ -969,6 +974,8 @@ function segDist(x, z, g) {
   return Math.hypot(g.ax + abx * t - x, g.az + abz * t - z);
 }
 
+// Poles, railings, planters: chunks further than FAR_FROM metres are drawn to within FAR_ERR (a pixel).
+const FAR_FROM = 70, FAR_ERR = 0.07;
 const BOXG = new THREE.BoxGeometry(1, 1, 1);
 const CHIMNEY = new THREE.CylinderGeometry(1, 1, 1, 12);
 const CONE6 = new THREE.ConeGeometry(1, 1, 6);
@@ -1131,7 +1138,7 @@ function buildLamps(group, lamps, colliders, heads) {
     colliders.addCentered(x, z, 0.3, 0.3, 8, 'pole');
   }
   const cableMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
-  b.buildAll({ metal: withAO(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.6 })), glow: new THREE.MeshBasicMaterial({ vertexColors: true }), cable: cableMat }, group, { glow: { castShadow: false }, cable: { castShadow: false, receiveShadow: false } });
+  b.buildAll({ metal: withAO(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.6 })), glow: new THREE.MeshBasicMaterial({ vertexColors: true }), cable: cableMat }, group, { metal: { far: FAR_ERR }, glow: { castShadow: false }, cable: { castShadow: false, receiveShadow: false } });
   for (const m of group.children) if (m.material === cableMat) m.userData.near = 240;
   // Pools of sodium light on the road, only visible at night.
   const poolMat = new THREE.MeshBasicMaterial({ map: T.lightPoolTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false });
@@ -1151,35 +1158,42 @@ function buildLamps(group, lamps, colliders, heads) {
   return pools;
 }
 
-// Black Sintex tanks on the roofs: tens of thousands of them, so instanced per chunk and only
-// drawn within tankRange of the camera.
+// Black Sintex tanks on the roofs: tens of thousands of them, so instanced per small chunk, only
+// drawn within tankRange of the camera, and with fewer sides once they're a few pixels wide.
 function buildTanks(group, tanks) {
   if (!tanks.length) return () => {};
-  const geo = new THREE.CylinderGeometry(0.6, 0.6, 1.3, DETAIL.lite ? 6 : 8);
-  geo.translate(0, 0.65, 0);
+  const SIZE = CHUNK / 2;
+  const tank = (sides) => {
+    const g = new THREE.CylinderGeometry(0.6, 0.6, 1.3, sides);
+    g.setIndex(Array.from(g.index.array).slice(0, sides * 9)); // (no underside: they stand on roofs)
+    return g.translate(0, 0.65, 0);
+  };
+  const near = tank(DETAIL.lite ? 6 : 8), low = tank(5);
   const mat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.6 });
   const buckets = new Map();
   for (const t of tanks) {
-    const key = `${Math.floor(t[0] / CHUNK)},${Math.floor(t[2] / CHUNK)}`;
+    const key = `${Math.floor(t[0] / SIZE)},${Math.floor(t[2] / SIZE)}`;
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(t);
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const chunks = [];
   for (const [key, list] of buckets) {
-    const inst = new THREE.InstancedMesh(geo, mat, list.length);
+    const inst = new THREE.InstancedMesh(near, mat, list.length);
     list.forEach(([x, y, z, sc], k) => { m.compose(p.set(x, y, z), q, s.set(sc, sc, sc)); inst.setMatrixAt(k, m); });
     inst.castShadow = true;
     inst.computeBoundingSphere();
     group.add(inst);
-    const [cx, cz] = key.split(',').map((v) => (+v + 0.5) * CHUNK);
+    const [cx, cz] = key.split(',').map((v) => (+v + 0.5) * SIZE);
     chunks.push({ inst, cx, cz });
   }
   const range = DETAIL.lite ? 260 : 450;
   return (camera) => {
     for (const c of chunks) {
-      const dx = Math.max(0, Math.abs(c.cx - camera.position.x) - CHUNK / 2), dz = Math.max(0, Math.abs(c.cz - camera.position.z) - CHUNK / 2);
-      c.inst.visible = Math.hypot(dx, dz) < range;
+      const dx = Math.max(0, Math.abs(c.cx - camera.position.x) - SIZE / 2), dz = Math.max(0, Math.abs(c.cz - camera.position.z) - SIZE / 2);
+      const d = Math.hypot(dx, dz);
+      c.inst.visible = d < range;
+      c.inst.geometry = d < 90 ? near : low;
     }
   };
 }
@@ -1196,6 +1210,7 @@ function buildTextSigns(group, signs) {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(sg.w, sg.h), mat);
     mesh.position.set(sg.x, sg.y, sg.z);
     mesh.rotation.y = sg.rotY ?? FACE_ROT[sg.face];
+    mesh.userData.near = Math.max(sg.w * 110, sg.h * 330); // (each is a draw call: not when it's a few pixels)
     group.add(mesh);
   }
   return [...cache.values()];
