@@ -99,6 +99,8 @@ async function init() {
     }
     localStorage.setItem(BOOT_KEY, 'starting');
   } catch { /* storage blocked */ }
+  // Closing or reloading the page while it loads is not a crash (which never gets to say goodbye).
+  addEventListener('pagehide', () => { try { localStorage.removeItem(BOOT_KEY); } catch { /* ignore */ } });
   setDetail(level);
 
   // MSAA is close to free on phone GPUs (tile-based), and without it phones looked far worse than PC.
@@ -876,7 +878,15 @@ function resolveVehicleContacts(dynamic, traffic, world, player, free) {
   }
 }
 
-init();
+init().catch((e) => {
+  console.error(e);
+  const noGL = /webgl/i.test(e.message);
+  if (noGL) try { localStorage.removeItem(BOOT_KEY); } catch { /* ignore */ } // less detail won't help
+  const note = document.getElementById('loading');
+  note.style.display = '';
+  note.textContent = noGL ? 'This browser can\'t draw 3D graphics (WebGL 2 is off or missing). Try another browser, or turn on hardware acceleration.'
+    : 'Something went wrong while building the city. Reload the page to try again.';
+});
 
 // Offline caching for the browser version (the desktop and Android apps already ship the files).
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !window.Capacitor && location.hostname !== 'localhost') {
