@@ -8,8 +8,8 @@
 // never draws on the city's random sequence and the layout stays the same.
 //
 // Drawing: chunks of the city away from the camera draw their trees as one static mesh per 320 m
-// chunk, all species together, baked from the cheapest `_far` versions when the chunk comes in out
-// of the fog and freed when it's back in it. The chunks the camera is near
+// chunk, all species together, baked from the cheapest `_far` versions (a little every frame) just
+// before the chunk comes in out of the fog and freed when it's back in it. The chunks the camera is near
 // hand their trees to a few dynamic instanced meshes (one per species and version), refilled as the
 // camera moves: full detail within NEAR metres, `_lod` out to MID, `_far` beyond.
 import * as THREE from 'three';
@@ -103,8 +103,9 @@ function treeMaterial() {
 const release = function () { this.array = null; }; // the CPU copy, once it's on the GPU
 
 // The trees `list` in one geometry, in world space, each as its species' `_far` version placed by
-// its matrix in `mats` and tinted by its colour in `cols`.
-function bakeFar(list, spi, mats, cols) {
+// its matrix in `mats` and tinted by its colour in `cols`. A generator, so a big chunk (tens of
+// milliseconds) can be spread over many frames; its return value is the geometry.
+function* bakeFar(list, spi, mats, cols) {
   let nv = 0, ni = 0;
   for (const i of list) { const g = geo[SPECIES[spi[i]]][2]; nv += g.attributes.position.count; ni += g.index.count; }
   const pos = new Float32Array(nv * 3), nor = new Int8Array(nv * 3), uvs = new Float32Array(nv * 2), col = new Uint16Array(nv * 4).fill(65535), idx = new (nv < 65536 ? Uint16Array : Uint32Array)(ni);
@@ -121,6 +122,7 @@ function bakeFar(list, spi, mats, cols) {
       uvs[v * 2] = U.getX(k); uvs[v * 2 + 1] = U.getY(k);
       for (let c = 0; c < 3; c++) col[v * 4 + c] = Math.min(65535, C.getComponent(k, c) * cols[i * 3 + c] * 65535);
     }
+    yield;
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -158,7 +160,7 @@ export function buildTrees(group, trees, colliders, CHUNK) {
       colliders.addCentered(t.x, t.z, d, d, 6, 'tree');
     }
     const cx = Math.floor(t.x / CHUNK), cz = Math.floor(t.z / CHUNK), key = `${cx},${cz}`;
-    if (!chunks.has(key)) chunks.set(key, { minX: cx * CHUNK, minZ: cz * CHUNK, cx: (cx + 0.5) * CHUNK, cz: (cz + 0.5) * CHUNK, list: [], mesh: null, active: false });
+    if (!chunks.has(key)) chunks.set(key, { minX: cx * CHUNK, minZ: cz * CHUNK, cx: (cx + 0.5) * CHUNK, cz: (cz + 0.5) * CHUNK, list: [], mesh: null, bake: null, shown: false, active: false });
     chunks.get(key).list.push(i);
   });
 
@@ -166,14 +168,19 @@ export function buildTrees(group, trees, colliders, CHUNK) {
   // on both instanced and plain meshes would switch shader programs back and forth.)
   const color = new THREE.Color();
   const farMat = treeMaterial();
-  const showFar = (ch, on) => {
-    if (on && !ch.mesh) {
-      ch.mesh = new THREE.Mesh(bakeFar(ch.list, spi, mats, cols), farMat);
-      ch.mesh.castShadow = false; ch.mesh.receiveShadow = true;
-      ch.mesh.matrixAutoUpdate = false;
-      group.add(ch.mesh);
-    }
-    if (ch.mesh) ch.mesh.visible = on;
+  const baking = new Set(); // chunks with a bake under way (ch.bake), first come first served
+  // Go on baking `ch` until it's done or the clock says `until`. True when it's done.
+  const bake = (ch, until) => {
+    let step;
+    do step = ch.bake.next(); while (!step.done && performance.now() < until);
+    if (!step.done) return false;
+    ch.mesh = new THREE.Mesh(step.value, farMat);
+    ch.mesh.castShadow = false; ch.mesh.receiveShadow = true;
+    ch.mesh.matrixAutoUpdate = false;
+    ch.mesh.visible = ch.shown;
+    group.add(ch.mesh);
+    ch.bake = null; baking.delete(ch);
+    return true;
   };
 
   // Dynamic: per species and version, sized for every tree of the species, filled as needed.
@@ -190,14 +197,21 @@ export function buildTrees(group, trees, colliders, CHUNK) {
   }));
 
   const last = new THREE.Vector2(Infinity, Infinity);
-  const refill = (cx, cz) => {
+  // jumped: the camera has just been put somewhere else (the start, a respawn), so no head start.
+  const refill = (cx, cz, jumped) => {
     for (const row of dyn) for (const im of row) im.count = 0;
     for (const ch of chunks.values()) {
       const dx = Math.max(0, ch.minX - cx, cx - ch.minX - CHUNK), dz = Math.max(0, ch.minZ - cz, cz - ch.minZ - CHUNK);
       ch.active = Math.hypot(dx, dz) < MID;
-      const far = Math.hypot(ch.cx - cx, ch.cz - cz) > FOG;
-      showFar(ch, !ch.active && !far);
-      if (ch.mesh && Math.hypot(ch.cx - cx, ch.cz - cz) > FOG + CHUNK) { group.remove(ch.mesh); ch.mesh.geometry.dispose(); ch.mesh = null; }
+      const away = Math.hypot(ch.cx - cx, ch.cz - cz);
+      ch.shown = !ch.active && away <= FOG;
+      if (!ch.mesh && !ch.bake && away < FOG + CHUNK / 2) { ch.bake = bakeFar(ch.list, spi, mats, cols); baking.add(ch); }
+      if (ch.bake && jumped && ch.shown) bake(ch, Infinity);
+      if (ch.mesh) ch.mesh.visible = ch.shown;
+      if (away > FOG + CHUNK) {
+        if (ch.mesh) { group.remove(ch.mesh); ch.mesh.geometry.dispose(); ch.mesh = null; }
+        ch.bake = null; baking.delete(ch);
+      }
       if (!ch.active) continue;
       for (const i of ch.list) {
         const d = Math.hypot(mats[i * 16 + 12] - cx, mats[i * 16 + 14] - cz);
@@ -216,9 +230,11 @@ export function buildTrees(group, trees, colliders, CHUNK) {
   };
   return (camera) => {
     if (!camera) return;
-    const { x, z } = camera.position;
-    if (Math.hypot(x - last.x, z - last.y) < 4) return;
-    last.set(x, z);
-    refill(x, z);
+    const { x, z } = camera.position, moved = Math.hypot(x - last.x, z - last.y);
+    if (moved >= 4) { last.set(x, z); refill(x, z, moved > CHUNK / 2); }
+    else if (baking.size) {
+      const until = performance.now() + 1;
+      for (const ch of baking) if (!bake(ch, until)) break;
+    }
   };
 }
