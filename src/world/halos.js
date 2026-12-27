@@ -22,7 +22,7 @@ void main() {
     vCol = vec3(1.0);
   #endif
   vUv = uv;
-  gl_Position = projectionMatrix * c;
+  gl_Position = vFade > 0.0 ? projectionMatrix * c : vec4(2.0, 2.0, 2.0, 1.0); // (faded out: not drawn)
 }`;
 const FRAG = `
 uniform float uIntensity;
@@ -47,6 +47,11 @@ function haloMesh(max, far) {
   mesh.count = 0;
   mesh.renderOrder = 2;
   return mesh;
+}
+
+// Upload only the first n entries of an instanced attribute.
+export function uploadFirst(a, n) {
+  a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true;
 }
 
 const SODIUM = new THREE.Color(1.0, 0.62, 0.28);
@@ -105,7 +110,8 @@ export class Halos {
       if (dx * dx + dz * dz > R2) continue;
       if (night > 0.05 && veh.driver && !veh.wrecked) {
         const sp = veh.spec, L = sp.length / 2, W = sp.width;
-        const mw = o.matrixWorld;
+        o.updateMatrix(); // (it isn't kept up for vehicles out of view, whose glow can still show)
+        const mw = o.matrix;
         if (sp.twoWheeler) {
           v.set(0, 1.0, L).applyMatrix4(mw); this._add(v.x, v.y, v.z, 2.2, HEAD, night);
           v.set(0, 0.85, -L).applyMatrix4(mw); this._add(v.x, v.y, v.z, 0.9, TAIL, night);
@@ -127,7 +133,7 @@ export class Halos {
       }
     }
     this.dyn.count = this.n;
-    this.dyn.instanceMatrix.needsUpdate = true;
-    if (this.dyn.instanceColor) this.dyn.instanceColor.needsUpdate = true;
+    this.dyn.visible = this.n > 0;
+    if (this.n) uploadFirst(this.dyn.instanceMatrix, this.n), uploadFirst(this.dyn.instanceColor, this.n);
   }
 }

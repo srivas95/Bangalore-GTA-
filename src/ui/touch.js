@@ -88,6 +88,8 @@ export class TouchControls {
     };
     addEventListener('touchend', end);
     addEventListener('touchcancel', end);
+    // Input forgets every key when the window loses focus: RUN and AIM go off with them.
+    addEventListener('blur', () => { for (const b of this.buttons) this.up(b, true); this.toggled.clear(); });
   }
 
   setEnabled(on) {

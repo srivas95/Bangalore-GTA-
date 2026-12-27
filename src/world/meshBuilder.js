@@ -1,6 +1,7 @@
 // Accumulates triangles (with world-unit UVs and vertex colours) so a whole city
 // can be drawn with a handful of draw calls.
 import * as THREE from 'three';
+import { weld, coarse, coarseIndex } from './simplify.js';
 
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -116,6 +117,8 @@ export class MeshBuilder {
     }
     const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
     const col = color instanceof THREE.Color ? color.clone() : new THREE.Color(color ?? 0xffffff);
+    // Geometry flagged userData.tint carries baked shading in its colours: multiply it in.
+    const tint = geo.userData.tint ? g.attributes.color : null;
     _m3.getNormalMatrix(matrix);
     const f = this.ref && this.ref.xf;
     for (let k = 0; k < p.count; k++) {
@@ -130,7 +133,8 @@ export class MeshBuilder {
       }
       if (uv) this.uv.push(uv.getX(k), uv.getY(k));
       else this.uv.push(0, 0);
-      this.col.push(col.r, col.g, col.b);
+      if (tint) this.col.push(col.r * tint.getX(k), col.g * tint.getY(k), col.b * tint.getZ(k));
+      else this.col.push(col.r, col.g, col.b);
       if (this.usePbr) this.pbrArr.push(this.pbr[0], this.pbr[1], this.pbr[2]);
       if (this.useSkin) this.boneArr.push(this.bone);
     }
@@ -182,7 +186,7 @@ export class MeshBuilder {
 // Rigid-skinned mesh: `bones` is an array of THREE.Bone with bones[0] as root, already
 // positioned in bind pose relative to the mesh origin.
 export function buildSkinned(builder, material, bones, { castShadow = true, receiveShadow = true } = {}) {
-  const mesh = new THREE.SkinnedMesh(builder.geometry(), material);
+  const mesh = new THREE.SkinnedMesh(weld(builder.geometry()), material);
   mesh.add(bones[0]);
   mesh.updateMatrixWorld(true);
   mesh.bind(new THREE.Skeleton(bones));
@@ -386,6 +390,7 @@ export class BuilderSet {
     if (!this.map.has(key)) this.map.set(key, new ChunkBuilder({ ref: this.ref, chunk: this.opts.chunk }));
     return this.map.get(key);
   }
+  // shadowOpts: per key { castShadow, receiveShadow, far }.
   buildAll(materials, group, shadowOpts = {}) {
     for (const [key, b] of this.map) {
       if (b.empty) continue;
@@ -395,6 +400,12 @@ export class BuilderSet {
         if (this.opts.release) for (const a of [...Object.values(g.attributes), g.index]) a.onUpload(release);
         const mesh = new THREE.Mesh(g, mat);
         const so = shadowOpts[key] || {};
+        // far: metres of detail that needn't be drawn once the chunk is a way off (city.js swaps).
+        if (so.far) {
+          const far = coarse(g, so.far, coarseIndex(g, so.far, mat.map ? null : 'uv'));
+          if (this.opts.release) far.index.onUpload(release);
+          mesh.userData.shapes = [g, far];
+        }
         mesh.castShadow = so.castShadow ?? true;
         mesh.receiveShadow = so.receiveShadow ?? true;
         mesh.name = key;

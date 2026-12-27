@@ -439,6 +439,7 @@ export class Rides {
   freeAgent() {
     const a = this.agent;
     if (a) { a.keep = false; a.stop = null; a.route = null; a.hold = false; a.stopped = false; a.rush = false; }
+    if (a?.calm) { a.cruise = a.calm.cruise; a.jumper = a.calm.jumper; a.calm = null; } // done racing
     this.agent = null;
   }
 
@@ -446,6 +447,7 @@ export class Rides {
   release() {
     this.freeAgent();
     this.state = null;
+    this.stopping = this.getOff = false; // (asked for on this ride, not the next)
     this.closeMenu();
     this.banner.classList.remove('show');
   }
@@ -569,6 +571,7 @@ export class Rides {
             // With a fare on board, the driver floors it: flat out, quick round corners, through
             // the end of the amber and the start of the red.
             a.rush = true;
+            a.calm = { cruise: a.cruise, jumper: a.jumper };
             a.cruise = a.v.spec.maxSpeed * 1.3;
             a.jumper = true;
             this.state = 'ride';

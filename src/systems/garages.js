@@ -8,6 +8,7 @@ import { put } from '../world/landmarks.js';
 import { textTexture } from '../world/textures.js';
 import { textScale } from '../world/detail.js';
 import { geo } from '../world/mapdata.js';
+import { VEHICLE_TYPES } from '../entities/vehicleModels.js';
 
 const SAVE_KEY = 'namma-bengaluru-garage-v1';
 
@@ -66,6 +67,7 @@ export class Garages {
     Object.assign(this, { scene, layout, colliders, hud, audio, missions, world });
     this.owned = [];
     try { this.owned = JSON.parse(localStorage.getItem(SAVE_KEY) || '[]'); } catch { /* ignore */ }
+    this.owned = Array.isArray(this.owned) ? this.owned.filter((o) => VEHICLE_TYPES[o?.type]) : []; // (a damaged save must not stop the game starting)
     this.sites = [];
     this.menu = null;
     this.cool = 0;
@@ -170,13 +172,17 @@ export class Garages {
     this.menu = null;
     this.el.classList.remove('show');
     this.cool = 1.5;
+    // Still parked in the bay: don't open again by itself until you've driven off and come back.
+    this.stay = this.inVehicle ? this.site : null;
   }
 
   items() {
     const v = this.world.player.vehicle, s = this.site;
     const money = this.missions.money;
-    if (this.page === 'buy') return [...FOR_SALE.map(([label, , , price]) => ({ label, price, act: 'buy' })), { label: 'Back', act: 'back' }];
-    if (this.page === 'call') return [...this.owned.map((o) => ({ label: o.label, price: 200, act: 'call' })), { label: 'Back', act: 'back' }];
+    // What you can't afford is greyed out, on every page.
+    const priced = (list) => { for (const it of list) if (it.price > money) it.off = true; return list; };
+    if (this.page === 'buy') return priced([...FOR_SALE.map(([label, , , price]) => ({ label, price, act: 'buy' })), { label: 'Back', act: 'back' }]);
+    if (this.page === 'call') return priced([...this.owned.map((o) => ({ label: o.label, price: 200, act: 'call' })), { label: 'Back', act: 'back' }]);
     const out = [];
     if (v) {
       const dmg = 100 - v.health;
@@ -187,8 +193,7 @@ export class Garages {
     if (s.dealer) out.push({ label: 'Buy a vehicle…', act: 'shop' });
     if (this.owned.length && !v) out.push({ label: 'Have one of your vehicles brought here…', act: 'callmenu' });
     out.push({ label: 'Leave', act: 'close' });
-    for (const it of out) if (it.price > money) it.off = true;
-    return out;
+    return priced(out);
   }
 
   render() {
@@ -255,18 +260,26 @@ export class Garages {
     if (v.model.color == null) return;
     const g = v.model.mesh.geometry, col = g.attributes.color;
     const from = new THREE.Color(v.model.color), to = new THREE.Color(hex);
-    for (let i = 0; i < col.count; i++) {
-      if (Math.abs(col.getX(i) - from.r) < 0.004 && Math.abs(col.getY(i) - from.g) < 0.004 && Math.abs(col.getZ(i) - from.b) < 0.004) col.setXYZ(i, to.r, to.g, to.b);
+    // Which parts are paint is read off the undamaged colours (dents darken it), and those are
+    // repainted too, so a later repair still knows the factory shape.
+    const orig = v._orig?.col, was = orig || col.array, now = col.array;
+    for (let i = 0; i < now.length; i += 3) {
+      if (Math.abs(was[i] - from.r) > 0.004 || Math.abs(was[i + 1] - from.g) > 0.004 || Math.abs(was[i + 2] - from.b) > 0.004) continue;
+      const shade = Math.min(1, orig ? Math.max(now[i] / (was[i] || 1), now[i + 1] / (was[i + 1] || 1), now[i + 2] / (was[i + 2] || 1)) : 1);
+      now[i] = to.r * shade; now[i + 1] = to.g * shade; now[i + 2] = to.b * shade;
+      if (orig) { orig[i] = to.r; orig[i + 1] = to.g; orig[i + 2] = to.b; }
     }
     col.needsUpdate = true;
     v.model.color = hex;
-    v._orig = null; // the damage snapshot is of the old paint
   }
 
   deliver(rec, site, announce) {
     // An earlier delivery of the same vehicle is towed away.
     const old = this.live.get(rec);
-    if (old && old !== this.world.player.vehicle) { this.scene.remove(old.group); const i = this.world.free?.indexOf(old); if (i >= 0) this.world.free.splice(i, 1); }
+    if (old && old !== this.world.player.vehicle) {
+      const i = this.world.free.indexOf(old);
+      if (i >= 0) { this.world.free.splice(i, 1); this.scene.remove(old.group); old.dispose(); }
+    }
     const heading = Math.atan2(site.ux, site.uz);
     const x = site.bay.x + site.ux * 6, z = site.bay.z + site.uz * 6;
     const v = this.world.park(rec.type, x, z, heading, { color: rec.color, model: rec.model || (rec.type === 'scooter' ? 'activa' : undefined) }); // older saves: a petrol Activa
@@ -294,9 +307,16 @@ export class Garages {
     }
     if (this.cool > 0) { this.cool -= dt; return; }
     const v = pl.vehicle;
+    if (this.stay && (!v || Math.hypot(v.x - this.stay.bay.x, v.z - this.stay.bay.z) > 5)) this.stay = null;
     for (const s of this.sites) {
       if (v) {
-        if (Math.hypot(v.x - s.bay.x, v.z - s.bay.z) < 3.5 && v.speed < 3 && v.driver === 'player') { this.open(s, true); return; }
+        if (Math.hypot(v.x - s.bay.x, v.z - s.bay.z) < 3.5 && v.speed < 3 && v.driver === 'player') {
+          if (s !== this.stay) { this.open(s, true); return; }
+          this.hud.prompt(`E  ${s.name}  ·  F  Get out`);
+          if (input.hit('KeyE')) { input.pressed.delete('KeyE'); this.open(s, true); }
+          this.nearStall = true;
+          return;
+        }
       } else if (Math.hypot(pl.x - s.x, pl.z - s.z) < 3.8 || Math.hypot(pl.x - s.bay.x, pl.z - s.bay.z) < 3) {
         // Anywhere at the stall front, or on foot in its service ring.
         this.hud.prompt(`E  ${s.name}`);

@@ -13,6 +13,8 @@ import { metroRoutes } from './metro.js';
 import { CURB_H, SHOP_SIGNS, FUEL_BRANDS } from '../config.js';
 import { DETAIL, textScale } from './detail.js';
 import { withAO } from './ao.js';
+import { treesLoaded, buildTrees } from './trees.js';
+import { KitStore } from './kit.js';
 import { facadeSurface, windowSurface, shopSurface, groundSurface } from './surface.js';
 
 const rng = T.mulberry32(20240607);
@@ -118,6 +120,7 @@ export function buildCity(scene, layout, colliders, renderer) {
     const [x, z] = W(sg.x, sg.z);
     signs.push({ ...sg, x, z, rotY: FACE_ROT[sg.face] + (B.xf ? B.xf.ang : 0) });
   };
+  const kit = new KitStore(); // buildings, for kit.js
   const treeAt = (x, z, s, t, extra) => { const [wx, wz] = W(x, z); trees.push({ x: wx, z: wz, s, t, ...extra }); };
 
   // ---------- Ground: soil everywhere, with holes where roads dip into underpasses ----------
@@ -144,13 +147,13 @@ export function buildCity(scene, layout, colliders, renderer) {
       for (let k = 0; k < 18; k++) {
         const x = rand(i.minX + 3, i.maxX - 3), z = rand(i.minZ + 3, i.maxZ - 3);
         if (Math.abs(x - cx) < 40 && Math.abs(z - cz) < 34) continue;
-        trees.push({ x, z, s: rand(0.9, 1.4), t: rng() < 0.2 ? 1 : 0 });
+        trees.push({ x, z, s: rand(0.9, 1.4), t: rng() < 0.2 ? 1 : 0, k: 'park' });
       }
       return;
     }
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2;
-      trees.push({ x: cx + Math.cos(a) * radius, z: cz + Math.sin(a) * radius, s: rand(0.7, 1.0), t: k % 3 === 0 ? 1 : 0 });
+      trees.push({ x: cx + Math.cos(a) * radius, z: cz + Math.sin(a) * radius, s: rand(0.7, 1.0), t: k % 3 === 0 ? 1 : 0, k: 'park' });
     }
   };
   const anims = []; // per-frame updates registered by landmarks (the airport's planes)
@@ -369,6 +372,8 @@ export function buildCity(scene, layout, colliders, renderer) {
       }
     }
     col().add(lot.minX, lot.maxX, lot.minZ, lot.maxZ, top + 1, 'building');
+    // For the 3D facade pieces added near the camera (kit.js).
+    kit.push(B.xf, lot, y, floors, style, tint, shop, CURB_H, top);
     return top;
   }
 
@@ -595,7 +600,7 @@ export function buildCity(scene, layout, colliders, renderer) {
     const c = centreLot(block, 20, 30);
     if (c) eachLot([c], (lot) => {
       if (rng() < 0.5) building(lot, { style: 'apartment', floors: Math.round(rand(3, 6)), tint: pick(PASTELS), block });
-      else for (let k = 0; k < 5; k++) treeAt(rand(lot.minX, lot.maxX), rand(lot.minZ, lot.maxZ), rand(0.8, 1.3), 0);
+      else for (let k = 0; k < 5; k++) treeAt(rand(lot.minX, lot.maxX), rand(lot.minZ, lot.maxZ), rand(0.8, 1.3), 0, { k: 'park' });
     });
   }
 
@@ -648,7 +653,7 @@ export function buildCity(scene, layout, colliders, renderer) {
       if (block.placed.some((q) => pointInPoly(x, z, q))) continue;
       if (nearRail(x, z, 9)) continue;
       void i;
-      trees.push({ x, z, s: rand(...size), t: rng() < pinkChance ? 1 : 0 });
+      trees.push({ x, z, s: rand(...size), t: rng() < pinkChance ? 1 : 0, k: block.zone });
       placed++;
     }
   }
@@ -803,7 +808,7 @@ export function buildCity(scene, layout, colliders, renderer) {
       for (let s = 6; s < l - 4; s += 10) {
         const t = s / l, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
         const [wx, wz] = towards(x, z, block.cx, block.cz, 3.5);
-        trees.push({ x: wx, z: wz, s: rand(0.9, 1.3), t: 0 });
+        trees.push({ x: wx, z: wz, s: rand(0.9, 1.3), t: 0, k: 'lake' });
       }
     }
     pois.landmarks.push({ name: block.lakeName || 'Lake', x: block.cx, z: block.cz });
@@ -839,10 +844,10 @@ export function buildCity(scene, layout, colliders, renderer) {
       if (lot.road && rng() < 0.18) {
         const w = Math.min(10, lot.maxX - lot.minX - 4);
         building({ minX: (lot.minX + lot.maxX) / 2 - w / 2, maxX: (lot.minX + lot.maxX) / 2 + w / 2, minZ: lot.maxZ - 12, maxZ: lot.maxZ - 3, face: 's' }, { style: 'plaster', floors: rng() < 0.7 ? 1 : 2, tint: pick(PASTELS), block });
-        for (let k = 0; k < 4; k++) treeAt(lot.minX + rand(1, 6), lot.maxZ - rand(2, 14), rand(0.8, 1.2), 0);
+        for (let k = 0; k < 4; k++) treeAt(lot.minX + rand(1, 6), lot.maxZ - rand(2, 14), rand(0.8, 1.2), 0, { k: 'rural' });
       } else if (rng() < 0.35) {
         // A line of trees along the field boundary.
-        for (let x = lot.minX + 3; x < lot.maxX - 2; x += rand(6, 10)) treeAt(x, lot.minZ + 1.5, rand(0.8, 1.3), 0);
+        for (let x = lot.minX + 3; x < lot.maxX - 2; x += rand(6, 10)) treeAt(x, lot.minZ + 1.5, rand(0.8, 1.3), 0, { k: 'rural' });
       }
     });
     scatterInBlock(block, Math.min(40, Math.round(block.area / 6000)), 0.05, 8);
@@ -857,7 +862,7 @@ export function buildCity(scene, layout, colliders, renderer) {
       for (let s = 7 + rand(0, 4); s < k.len - 7; s += spacing + rand(-3, 3)) {
         const [x, z] = k.at(s);
         if (nearRail(x, z, 10)) continue;
-        trees.push({ x, z, s: rand(0.8, 1.3), t: rng() < 0.18 ? 1 : 0 });
+        trees.push({ x, z, s: rand(0.8, 1.3), t: rng() < 0.18 ? 1 : 0, k: 'avenue' });
       }
     });
   }
@@ -913,6 +918,7 @@ export function buildCity(scene, layout, colliders, renderer) {
   B.buildAll(mats, group, {
     junction: { castShadow: false }, zebra: { castShadow: false }, grass: { castShadow: false }, plaza: { castShadow: false },
     signs: { castShadow: false }, glow: { castShadow: false }, sidewalk: { castShadow: false },
+    metal: { far: FAR_ERR },
   });
   for (const m of group.children) if (m.name.startsWith('road_')) m.castShadow = false;
 
@@ -938,7 +944,11 @@ export function buildCity(scene, layout, colliders, renderer) {
     if (camera && (cullT -= dt) <= 0) {
       cullT = 0.25;
       const px = camera.position.x, pz = camera.position.z, far = (camera.far > 900 ? 900 : camera.far);
-      for (const m of cullable) m.visible = Math.hypot(m.userData.c.x - px, m.userData.c.z - pz) - m.userData.r < (m.userData.near || far);
+      for (const m of cullable) {
+        const u = m.userData, d = Math.hypot(u.c.x - px, u.c.z - pz) - u.r;
+        m.visible = d < (u.near || far);
+        if (u.shapes) m.geometry = u.shapes[d > FAR_FROM ? 1 : 0];
+      }
     }
   };
   // Drive night glow and rain wetness from the environment system.
@@ -951,7 +961,7 @@ export function buildCity(scene, layout, colliders, renderer) {
   };
   sharedUniforms.uWet.value = 0;
   freezeStatic(group);
-  return { group, pois, update, setLighting, materials: mats, lampPositions: lamps, rail: infra.rail, trees, lampHeads, props };
+  return { group, pois, update, setLighting, materials: mats, lampPositions: lamps, rail: infra.rail, trees, lampHeads, props, kit };
 }
 
 function rectPoly(r) {
@@ -964,12 +974,16 @@ function segDist(x, z, g) {
   return Math.hypot(g.ax + abx * t - x, g.az + abz * t - z);
 }
 
+// Poles, railings, planters: chunks further than FAR_FROM metres are drawn to within FAR_ERR (a pixel).
+const FAR_FROM = 70, FAR_ERR = 0.07;
 const BOXG = new THREE.BoxGeometry(1, 1, 1);
 const CHIMNEY = new THREE.CylinderGeometry(1, 1, 1, 12);
 const CONE6 = new THREE.ConeGeometry(1, 1, 6);
 
-// Trees are instanced per type and 320 m chunk, with a cheap canopy for distant chunks.
+// Trees: the Blender species (trees.js) when trees.glb loaded, else these older procedural ones,
+// instanced per type and 320 m chunk, with a cheap canopy for distant chunks.
 function buildInstancedTrees(group, trees, colliders) {
+  if (treesLoaded()) return buildTrees(group, trees, colliders, CHUNK);
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.4, 1, 6);
   trunkGeo.translate(0, 0.5, 0);
   const trunkMat = withAO(new THREE.MeshStandardMaterial({ color: 0x5a4636, roughness: 1 }));
@@ -1124,7 +1138,7 @@ function buildLamps(group, lamps, colliders, heads) {
     colliders.addCentered(x, z, 0.3, 0.3, 8, 'pole');
   }
   const cableMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
-  b.buildAll({ metal: withAO(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.6 })), glow: new THREE.MeshBasicMaterial({ vertexColors: true }), cable: cableMat }, group, { glow: { castShadow: false }, cable: { castShadow: false, receiveShadow: false } });
+  b.buildAll({ metal: withAO(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.6 })), glow: new THREE.MeshBasicMaterial({ vertexColors: true }), cable: cableMat }, group, { metal: { far: FAR_ERR }, glow: { castShadow: false }, cable: { castShadow: false, receiveShadow: false } });
   for (const m of group.children) if (m.material === cableMat) m.userData.near = 240;
   // Pools of sodium light on the road, only visible at night.
   const poolMat = new THREE.MeshBasicMaterial({ map: T.lightPoolTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false });
@@ -1144,35 +1158,42 @@ function buildLamps(group, lamps, colliders, heads) {
   return pools;
 }
 
-// Black Sintex tanks on the roofs: tens of thousands of them, so instanced per chunk and only
-// drawn within tankRange of the camera.
+// Black Sintex tanks on the roofs: tens of thousands of them, so instanced per small chunk, only
+// drawn within tankRange of the camera, and with fewer sides once they're a few pixels wide.
 function buildTanks(group, tanks) {
   if (!tanks.length) return () => {};
-  const geo = new THREE.CylinderGeometry(0.6, 0.6, 1.3, DETAIL.lite ? 6 : 8);
-  geo.translate(0, 0.65, 0);
+  const SIZE = CHUNK / 2;
+  const tank = (sides) => {
+    const g = new THREE.CylinderGeometry(0.6, 0.6, 1.3, sides);
+    g.setIndex(Array.from(g.index.array).slice(0, sides * 9)); // (no underside: they stand on roofs)
+    return g.translate(0, 0.65, 0);
+  };
+  const near = tank(DETAIL.lite ? 6 : 8), low = tank(5);
   const mat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.6 });
   const buckets = new Map();
   for (const t of tanks) {
-    const key = `${Math.floor(t[0] / CHUNK)},${Math.floor(t[2] / CHUNK)}`;
+    const key = `${Math.floor(t[0] / SIZE)},${Math.floor(t[2] / SIZE)}`;
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(t);
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const chunks = [];
   for (const [key, list] of buckets) {
-    const inst = new THREE.InstancedMesh(geo, mat, list.length);
+    const inst = new THREE.InstancedMesh(near, mat, list.length);
     list.forEach(([x, y, z, sc], k) => { m.compose(p.set(x, y, z), q, s.set(sc, sc, sc)); inst.setMatrixAt(k, m); });
     inst.castShadow = true;
     inst.computeBoundingSphere();
     group.add(inst);
-    const [cx, cz] = key.split(',').map((v) => (+v + 0.5) * CHUNK);
+    const [cx, cz] = key.split(',').map((v) => (+v + 0.5) * SIZE);
     chunks.push({ inst, cx, cz });
   }
   const range = DETAIL.lite ? 260 : 450;
   return (camera) => {
     for (const c of chunks) {
-      const dx = Math.max(0, Math.abs(c.cx - camera.position.x) - CHUNK / 2), dz = Math.max(0, Math.abs(c.cz - camera.position.z) - CHUNK / 2);
-      c.inst.visible = Math.hypot(dx, dz) < range;
+      const dx = Math.max(0, Math.abs(c.cx - camera.position.x) - SIZE / 2), dz = Math.max(0, Math.abs(c.cz - camera.position.z) - SIZE / 2);
+      const d = Math.hypot(dx, dz);
+      c.inst.visible = d < range;
+      c.inst.geometry = d < 90 ? near : low;
     }
   };
 }
@@ -1189,6 +1210,7 @@ function buildTextSigns(group, signs) {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(sg.w, sg.h), mat);
     mesh.position.set(sg.x, sg.y, sg.z);
     mesh.rotation.y = sg.rotY ?? FACE_ROT[sg.face];
+    mesh.userData.near = Math.max(sg.w * 110, sg.h * 330); // (each is a draw call: not when it's a few pixels)
     group.add(mesh);
   }
   return [...cache.values()];

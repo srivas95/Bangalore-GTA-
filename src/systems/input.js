@@ -8,9 +8,10 @@ export class Input {
     this.wheel = 0;
     this.stick = null;
     this.locked = false;
+    this.paused = true; // the menu is up: keys and the wheel are for it, not the game
     this.canvas = canvas;
     addEventListener('keydown', (e) => {
-      if (e.repeat) return;
+      if (e.repeat || this.paused) return;
       this.keys.add(e.code);
       this.pressed.add(e.code);
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
@@ -29,12 +30,13 @@ export class Input {
     });
     addEventListener('mouseup', (e) => this.keys.delete('Mouse' + e.button));
     addEventListener('contextmenu', (e) => e.preventDefault());
-    addEventListener('wheel', (e) => { this.wheel += Math.sign(e.deltaY); }, { passive: true });
+    addEventListener('wheel', (e) => { if (!this.paused) this.wheel += Math.sign(e.deltaY); }, { passive: true });
     document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === canvas; });
   }
 
   lock() {
-    if (!this.locked) this.canvas.requestPointerLock?.();
+    // (Browsers refuse for a second or so after Esc. Clicking the game tries again.)
+    if (!this.locked) this.canvas.requestPointerLock?.()?.catch?.(() => {});
   }
 
   down(...codes) {

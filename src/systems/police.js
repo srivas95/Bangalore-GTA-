@@ -1,7 +1,7 @@
 // Bengaluru City Police: wanted level, Hoysala (Maruti Ertiga) pursuit units that route through
 // the road graph and ram on sight, and lathi-wielding constables who chase you on foot.
 import { Vehicle } from '../entities/vehicle.js';
-import { createHuman, animateWalk, poseLathi, poseDown, poseIdle, poseAim, poseStagger } from '../entities/human.js';
+import { createHuman, disposeHuman, animateWalk, poseLathi, poseDown, poseIdle, poseAim, poseStagger } from '../entities/human.js';
 import { WEAPONS, equip, npcFire } from './weapons.js';
 import { LINES } from '../config.js';
 
@@ -62,7 +62,8 @@ export class Police {
   clear() {
     this.level = 0;
     this.hud.setStars(0, false);
-    for (const u of this.units) u.state = 'leave';
+    // (A crew on foot walks back to its car first: see updateCop.)
+    for (const u of this.units) if (!u.onFoot.length) u.state = 'leave';
   }
 
   addUnit(v) {
@@ -382,9 +383,16 @@ export class Police {
       if (u.v.driver === 'player') { this.units.splice(i, 1); continue; }
       if (this.level === 0 && u.state === 'pursue') u.state = 'leave';
       this.updateUnit(u, dt, world);
+      // Its crew dead or left behind: just an empty car, which can't chase, watch or arrest anyone.
+      if (!u.officers && !u.onFoot.length) {
+        this.units.splice(i, 1);
+        u.v.driver = null; u.v.siren = false; u.v.temp = true;
+        world.free.push(u.v);
+        continue;
+      }
       const d = Math.hypot(u.v.x - p.x, u.v.z - p.z);
       if ((u.state === 'leave' && d > 220) || d > 600) {
-        if (!u.onFoot.length) { this.scene.remove(u.v.group); this.units.splice(i, 1); }
+        if (!u.onFoot.length) { this.scene.remove(u.v.group); u.v.dispose(); this.units.splice(i, 1); }
       }
     }
     for (let i = this.cops.length - 1; i >= 0; i--) {
@@ -393,6 +401,7 @@ export class Police {
       const far = Math.hypot(c.x - p.x, c.z - p.z) > 150;
       if (c.state === 'gone' || (c.state === 'leave' && far) || (far && (this.level === 0 || c.dead))) {
         this.scene.remove(c.h.group);
+        disposeHuman(c.h);
         this.cops.splice(i, 1);
         if (c.unit) c.unit.onFoot = c.unit.onFoot.filter((q) => q !== c);
       }
@@ -421,8 +430,8 @@ export class Police {
   reset() {
     this.level = 0;
     this.hud.setStars(0, false);
-    for (const u of this.units) this.scene.remove(u.v.group);
-    for (const c of this.cops) this.scene.remove(c.h.group);
+    for (const u of this.units) { this.scene.remove(u.v.group); u.v.dispose(); }
+    for (const c of this.cops) { this.scene.remove(c.h.group); disposeHuman(c.h); }
     this.units = [];
     this.cops = [];
     this.bustT = 0;

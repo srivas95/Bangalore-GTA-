@@ -221,7 +221,7 @@ export class SynthAudio {
       } else {
         const period = h.kind === 'tune' ? h.notes.length * h.step + 0.15 : h.dur + 0.08;
         this.blast(h, pitch, h.vol * 1.2);
-        const timer = setInterval(() => this.blast(h, pitch, h.vol * 1.2), period * 1000);
+        const timer = setInterval(() => { if (c.state === 'running') this.blast(h, pitch, h.vol * 1.2); }, period * 1000);
         this.holdHorn = { timer };
       }
     } else if (!on && this.holdHorn) {
@@ -357,6 +357,7 @@ export class SynthAudio {
       const scale = [0, 2, 4, 7, 9, 12, 14];
       const root = 196;
       this.radioTimer = setInterval(() => {
+        if (this.ctx.state !== 'running') return; // paused: notes would pile up and play all at once
         const t = this.ctx.currentTime;
         if (step % 4 === 0 || step % 8 === 3) this.drum(t, 90, 0.25);
         if (step % 4 === 2) this.drum(t, 320, 0.12);

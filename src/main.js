@@ -16,7 +16,11 @@ import { Police } from './systems/police.js';
 import { Environment } from './systems/environment.js';
 import { Traffic } from './entities/traffic.js';
 import { loadPackVehicles } from './entities/packVehicles.js';
+import { loadVehicleParts } from './entities/vehicleParts.js';
+import { loadPeople } from './entities/human.js';
 import { loadProps, PropField } from './world/props.js';
+import { loadTrees } from './world/trees.js';
+import { loadKit, KitField } from './world/kit.js';
 import { loadPhotos } from './world/textures.js';
 import { LiveWeather, describe } from './systems/liveWeather.js';
 import { StreetLife } from './entities/pedestrians.js';
@@ -38,6 +42,8 @@ import { POLICE_STATIONS as PS, HOSPITALS as HS, SPAWN, WORLD, CBD, geo } from '
 import { DETAIL, setDetail } from './world/detail.js';
 import { bakeAO, aoUniforms } from './world/ao.js';
 import { BlobShadows } from './world/blobs.js';
+import { Offscreen } from './world/offscreen.js';
+import { simplifierLoad } from './world/simplify.js';
 import { GPS } from './systems/gps.js';
 import { Halos } from './world/halos.js';
 
@@ -65,10 +71,25 @@ THREE.ShaderChunk.envmap_physical_pars_fragment = THREE.ShaderChunk.envmap_physi
   `vec3 irr = PI * envMapColor.rgb * envMapIntensity;
 			return mix( vec3( dot( irr, vec3( 0.2126, 0.7152, 0.0722 ) ) ), irr, 0.3 );`);
 
+// Lamps that are off (the headlight and police strobes by day), out of range, or facing away or
+// shaded (the sun) add nothing, but three.js shades them in full on every pixel. Skip that: same picture.
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin
+  .replaceAll('RE_Direct( directLight,', 'if ( directLight.visible && directLight.color != vec3( 0.0 ) ) RE_Direct( directLight,')
+  .replace('directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap',
+    'directLight.color *= ( directLight.visible && receiveShadow && dot( geometryNormal, directLight.direction ) > 0.0 ) ? getShadow( directionalShadowMap');
+
 async function init() {
   // The traffic-cars pack (vehicle models) loads while the fonts do; it's needed before traffic.
-  const packLoad = loadPackVehicles();
+  // ?parts=0 keeps the primitive wheels and mirrors on the game's own vehicles (for comparisons).
+  const packLoad = Promise.all([loadPackVehicles(),
+    new URLSearchParams(location.search).get('parts') === '0' ? 0 : loadVehicleParts()]);
   const propsLoad = loadProps(), photosLoad = loadPhotos();
+  // ?trees=0 keeps the old procedural trees (for comparisons).
+  const treesLoad = new URLSearchParams(location.search).get('trees') === '0' ? Promise.resolve(0) : loadTrees();
+  // ?kit=0 leaves the buildings without their 3D facade pieces.
+  const kitLoad = new URLSearchParams(location.search).get('kit') === '0' ? Promise.resolve(0) : loadKit();
+  // ?people=0 keeps the old primitive people (for comparisons).
+  const peopleLoad = new URLSearchParams(location.search).get('people') === '0' ? Promise.resolve(0) : loadPeople();
   // Wait for the Kannada font so the canvas-painted signs render the script.
   try {
     await Promise.race([Promise.all(['26px "Noto Sans Kannada"', '40px "Oswald"', '800 40px "Baloo Tamma 2"', '40px "Anton"', '40px "Yellowtail"'].map((f) => document.fonts.load(f, 'ಕನ್ನಡ Aa'))),
@@ -87,6 +108,8 @@ async function init() {
     }
     localStorage.setItem(BOOT_KEY, 'starting');
   } catch { /* storage blocked */ }
+  // Closing or reloading the page while it loads is not a crash (which never gets to say goodbye).
+  addEventListener('pagehide', () => { try { localStorage.removeItem(BOOT_KEY); } catch { /* ignore */ } });
   setDetail(level);
 
   // MSAA is close to free on phone GPUs (tile-based), and without it phones looked far worse than PC.
@@ -110,9 +133,14 @@ async function init() {
   const layout = new Layout();
   const colliders = new Colliders();
   await photosLoad;
+  await treesLoad;
   const city = buildCity(scene, layout, colliders, renderer);
   await propsLoad;
+  await simplifierLoad;
+  await peopleLoad;
   const propField = new PropField(scene, city.props);
+  await kitLoad;
+  const kitField = new KitField(scene, city.kit);
   const metro = buildMetro(scene, layout, colliders);
   const signals = new Signals(scene, layout);
   await packLoad;
@@ -136,6 +164,7 @@ async function init() {
     bakeAO(layout.world, { boxes: colliders.all, trees: city.trees, strips }, DETAIL.lite ? 3 : 2.5);
   }
   const blobs = new BlobShadows(scene);
+  const offscreen = new Offscreen(scene);
   const halos = new Halos(scene, city.lampHeads);
   if (DETAIL.lite) env.maxShadowMap = 1024;
   renderer.shadowMap.autoUpdate = false;
@@ -301,6 +330,15 @@ async function init() {
   world.garages = garages;
 
   // ---------- Crashes and explosions ----------
+  // A traffic vehicle that's been killed (rammed, shot or blown up) stays where it died, instead
+  // of driving on as a burning wreck, and is tidied away once you're far off.
+  const dropDead = (v) => {
+    const agent = v.engineDead && v.driver === 'ai' && traffic.findAgent(v);
+    if (!agent) return;
+    traffic.release(agent);
+    v.temp = true;
+    free.push(v);
+  };
   world.onVehicleImpact = (a, b, speed, cx, cz) => {
     const share = (m1, m2) => (2 * m2) / (m1 + m2);
     const k = (v) => (v.driver === 'police' ? 0.5 : 1);
@@ -308,11 +346,7 @@ async function init() {
     b.takeDamage(damageFromSpeed(speed * Math.min(1.6, share(b.mass, a.mass)) * 0.75) * k(b), cx, cz, world);
     if (speed > 6) particles.burst('spark', cx, 0.7, cz, Math.min(14, Math.round(speed)), 4, 0.8);
     if (speed > 4) audio.crunch?.(Math.min(1, speed / 18));
-    // A traffic vehicle that's been killed stays where it died.
-    if (b.engineDead && b.driver === 'ai') {
-      const agent = traffic.findAgent(b);
-      if (agent) { traffic.release(agent); free.push(b); }
-    }
+    dropDead(b);
   };
   world.explode = (x, y, z, src) => {
     particles.burst('blast', x, y, z, 26, 7, 0.9);
@@ -339,6 +373,7 @@ async function init() {
       const d = Math.hypot(v.x - x, v.z - z);
       if (d > 9) continue;
       v.takeDamage(70 * (1 - d / 9), x, z, world);
+      dropDead(v);
       if (v.driver !== 'ai') { const k = (1 - d / 9) * 9000 / v.mass; v.vx += ((v.x - x) / (d || 1)) * k; v.vz += ((v.z - z) / (d || 1)) * k; v.angVel += (Math.random() - 0.5) * k * 0.4; }
     }
   };
@@ -361,6 +396,7 @@ async function init() {
     } else if (hit.kind === 'vehicle') {
       const v = hit.target;
       v.takeDamage(w.dmg * 0.2, hit.x, hit.z, world);
+      dropDead(v);
       particles.burst('spark', hit.x, hit.y, hit.z, 6, 3, 0.6);
       audio.crunch(0.15);
       if (v === player.vehicle && Math.random() < 0.35) player.damage(w.dmg * 0.2, shooter?.x, shooter?.z, world);
@@ -422,7 +458,7 @@ async function init() {
   };
   world.onPlayerDown = () => {
     if (pending) return;
-    if (police.level > 0 && police.cops.some((c) => Math.hypot(c.x - player.x, c.z - player.z) < 3)) return world.onBusted();
+    if (police.level > 0 && police.cops.some((c) => c.state !== 'down' && Math.hypot(c.x - player.x, c.z - player.z) < 3)) return world.onBusted();
     const bill = Math.min(missions.money, Math.max(200, Math.round(missions.money * 0.1)));
     missions.addMoney(-bill);
     hud.showScreen('WASTED', `Hospital bill: ₹${bill}. Bengaluru is not for the faint-hearted.`, '#e03a2a');
@@ -432,7 +468,8 @@ async function init() {
     player.dead = true;
   };
   world.hitByTrain = (t, nx = 1, nz = 0) => {
-    if (player.vehicle || player.knock > 0) return;
+    // (Not when you're over or under the tracks, on a viaduct or in a tunnel, or aboard something.)
+    if (player.vehicle || player.knock > 0 || rides.carrying || Math.abs(player.y) > 2.5) return;
     player.damage(70, player.x - nx, player.z - nz, world);
     player.knock = 2; player.kx = nx * 8; player.kz = nz * 8;
     hud.say('Indian Railways always wins.', 3);
@@ -447,14 +484,19 @@ async function init() {
   const respawn = () => {
     const p = nearestOf(pending.list, player.pos);
     if (player.vehicle) player.exitVehicle(world, true);
+    // Caught climbing into something already taken out of the traffic: it's left there, empty.
+    const half = player.transition?.kind === 'in' && player.transition.v;
+    if (half && !free.includes(half)) { half.temp = true; free.push(half); }
+    if (garages.menu) garages.close();
     rides.abort(world);
+    metroRide.abort();
     player.respawn(p.x, p.z);
     police.reset();
     missions.job && missions.fail('You missed the job.');
+    hud.hideScreen();
     story.active && story.fail(pending.list === HOSPITALS ? 'You were wasted.' : 'You were busted.');
     rig.first = true;
     world.reseed();
-    hud.hideScreen();
     hud.toast(p.name, 'Bengaluru');
     pending = null;
   };
@@ -483,8 +525,13 @@ async function init() {
   settings.buildPanel(document.getElementById('help'));
   settings.onReset = () => { story.reset(); missions.money = START_MONEY; hud.setMoney(START_MONEY, true); world.garages?.reset?.(); };
   document.getElementById('open-settings').addEventListener('click', () => settings.toggle(true));
+  let liveOn = null;
   settings.onChange((s) => {
-    if (s.liveWeather === false) liveWeather.release(); else { liveWeather.paused = false; liveWeather.t = 0; }
+    // Only when it's this switch that changed: K's monsoon outlasts a turn of the volume slider.
+    if ((s.liveWeather !== false) !== liveOn) {
+      liveOn = s.liveWeather !== false;
+      if (!liveOn) liveWeather.release(); else { liveWeather.paused = false; liveWeather.t = 0; }
+    }
     baseRatio = Math.min(devicePixelRatio, 1.5) * s.resScale;
     dynRes = s.dynamicRes !== false;
     if (!dynRes) dynScale = 1;
@@ -540,7 +587,7 @@ async function init() {
     } else input.lock();
     hud.toggleHelp(false);
     settings.toggle(false);
-    paused = false;
+    paused = input.paused = false;
     if (!started) {
       started = true;
       startBtn.textContent = 'Resume';
@@ -550,7 +597,8 @@ async function init() {
       setTimeout(() => hud.say(touch.enabled ? 'Tip: tap CAR next to the red scooter. Gigs ping your phone.' : 'Tip: grab the red scooter (F). Gigs ping your phone. The monsoon comes when it wants (or press K).', 7), fellBack ? 6500 : 2500);
     }
   };
-  const pause = () => { paused = true; hud.toggleHelp(true); };
+  const pause = () => { paused = input.paused = true; input.endFrame(); audio.suspend(); hud.toggleHelp(true); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else if (!paused) audio.start(); });
   touch.onPause = pause;
   startBtn.addEventListener('click', resume);
   renderer.domElement.addEventListener('click', () => { if (!paused && !touch.enabled) input.lock(); });
@@ -587,7 +635,9 @@ async function init() {
     adaptResolution(rawDt);
     blobs.update(camera, useBloom);
     halos.update(camera, env.night, signals, useBloom);
+    offscreen.hide(camera);
     if (useBloom) { const c = getComposer(); bloom.strength = 0.1 + env.night * 0.3; c.render(); } else renderer.render(scene, camera);
+    offscreen.restore();
     // A few seconds of drawing the city means this start worked.
     if (bootOk && ++frames > 10 && performance.now() - bootT > 6000) { bootOk(); bootOk = null; }
   };
@@ -596,10 +646,12 @@ async function init() {
     if (elapsed > 3) world.initialFill = false;
 
     if (input.hit('KeyM')) hud.toggleMap();
-    if (input.hit('KeyR')) { radioOn = !radioOn; hud.say(radioOn ? 'Radio on' : 'Radio off', 1.2); }
+    // (Shift+R reloads.)
+    if (input.hit('KeyR') && !(input.down('ShiftLeft') && !player.vehicle && WEAPONS[player.weapon].kind === 'gun')) { radioOn = !radioOn; hud.say(radioOn ? 'Radio on' : 'Radio off', 1.2); }
     if (input.hit('KeyK')) { liveWeather.paused = true; liveWeather.release(); env.setRain(!env.raining); hud.say(env.raining ? 'Dark clouds roll in over Bengaluru…' : 'The rain eases off.', 2.5); }
     if (input.hit('KeyT') && !metroRide.active && !rides.active) { env.timeScale = env.timeScale > 1 ? 1 : 30; hud.say(env.timeScale > 1 ? 'Time ×30' : 'Time normal', 1.5); }
     if (input.hit('KeyO')) togglePerf();
+    if (!garages.menu && !metroRide.active && !rides.blocking) story.skipTalk(input);
 
     // Rush hour is real.
     const h = env.hour;
@@ -612,7 +664,7 @@ async function init() {
     for (const u of police.units) world.vehicles.push(u.v);
 
     // Namma Metro: entrances on the street, and the ride itself.
-    const entrance = !player.vehicle && !pending && !metroRide.active && !rides.active ? metroRide.nearEntrance(player.pos) : null;
+    const entrance = !player.vehicle && !pending && !metroRide.active && !rides.active && !player.transition && !garages.menu ? metroRide.nearEntrance(player.pos) : null;
     if (entrance && input.hit('KeyE')) { input.pressed.delete('KeyE'); metroRide.open(entrance, world); }
     // BMTC shelters (E) and waving down an auto (H), on foot.
     const onFoot = !player.vehicle && !pending && !metroRide.active && !rides.active && !player.transition && !garages.menu;
@@ -634,6 +686,7 @@ async function init() {
       const wasIn = player.vehicle;
       player.update(dt, input, rig.yaw, world);
       if (player.vehicle && !free.includes(player.vehicle)) free.push(player.vehicle);
+      if (player.vehicle) player.vehicle.temp = false; // yours now: not a wreck to be tidied away
       if (player.vehicle !== wasIn) audio.radio(!!player.vehicle && radioOn);
       if (player.vehicle) audio.radio(radioOn);
       // Waving down an auto or waiting for a bus: you can still walk about.
@@ -666,8 +719,13 @@ async function init() {
     // Vehicles are given to traffic as their body circles (width across, spread along the length),
     // not one circle as wide as the car is long: a car parked on the footpath by a corner used to
     // reach 2 m into the road and stop everything turning past it.
+    // (Parked ones, which is most of them, keep their circles; those beyond traffic's reach are left out.)
+    const reach = traffic.radius + 220;
     const vehObstacles = (v, isPlayer, isCop) => {
-      for (const c of v.circles(v._obsC || (v._obsC = []))) { c.y = v.y; c.isPlayer = isPlayer; c.isCop = isCop; c.parked = !isPlayer && !isCop; world.obstacles.push(c); }
+      if (Math.abs(v.x - world.focus.x) > reach || Math.abs(v.z - world.focus.z) > reach) return;
+      const cs = v._obsC || (v._obsC = []);
+      if (v._obsX !== v.x || v._obsZ !== v.z || v._obsH !== v.heading) { v.circles(cs); v._obsX = v.x; v._obsZ = v.z; v._obsH = v.heading; }
+      for (const c of cs) { c.y = v.y; c.isPlayer = isPlayer; c.isCop = isCop; c.parked = !isPlayer && !isCop; world.obstacles.push(c); }
     };
     if (player.vehicle) vehObstacles(player.vehicle, true, false);
     else if (player.y < 0.05 && !rides.carrying) world.obstacles.push(player);
@@ -683,6 +741,7 @@ async function init() {
     city.update(dt, elapsed, camera);
     particles.update(dt, camera, renderer);
     propField.update(dt, camera);
+    kitField.update(camera);
     env.update(dt, world.focus, player, police);
     missions.busy = metroRide.active || rides.active;
     missions.update(dt, input, player);
@@ -693,6 +752,7 @@ async function init() {
     if (metroRide.active || garages.menu || rides.blocking) hud.prompt('');
     else if (rides.active) hud.prompt('Q  Give up waiting');
     else if (garages.nearStall) { /* the garage set its own prompt */ }
+    else if (story.hint) hud.prompt(story.hint);
     else if (entrance) hud.prompt(`E  Namma Metro · ${entrance.st.en}`);
     else if (shelter) hud.prompt(`E  BMTC bus stop · ${shelter.name}`);
     else if (!player.vehicle && !pending) {
@@ -758,7 +818,7 @@ async function init() {
   tick();
   // Debug/test hook: advance the simulation without rendering.
   const step = (n = 1, dt = 1 / 60) => { for (let k = 0; k < n; k++) update(dt); };
-  window.__game = { audio, city, story, metroRide, rides, autoDuty, gangs, pickups, particles, metro, scene, player, traffic, layout, renderer, camera, rig, missions, hud, streetLife, free, input, step, police, env, signals, world, aoUniforms, blobs, halos, get composer() { return getComposer(); } };
+  window.__game = { audio, city, kitField, story, metroRide, rides, autoDuty, gangs, pickups, particles, metro, scene, player, traffic, layout, renderer, camera, rig, missions, hud, streetLife, free, input, step, police, env, signals, world, aoUniforms, blobs, halos, offscreen, get composer() { return getComposer(); } };
 }
 
 // Vehicle-vehicle collisions for free/player/police vehicles against everything else.
@@ -810,6 +870,7 @@ function resolveVehicleContacts(dynamic, traffic, world, player, free) {
                 const p = world.streetLife.spawnFleeing(b.x, b.z, a.x, a.z, opts);
                 world.streetLife.knock(p, -nx * Math.min(9, 3 + dvB), -nz * Math.min(9, 3 + dvB), world.audio);
               }
+              b.temp = true; // tidied away once the player is far off, like any crash
               free.push(b);
               if (a.driver === 'player') world.crime('Reckless driving', a.x, a.z, 1);
             } else if (agent) {
@@ -836,7 +897,15 @@ function resolveVehicleContacts(dynamic, traffic, world, player, free) {
   }
 }
 
-init();
+init().catch((e) => {
+  console.error(e);
+  const noGL = /webgl/i.test(e.message);
+  if (noGL) try { localStorage.removeItem(BOOT_KEY); } catch { /* ignore */ } // less detail won't help
+  const note = document.getElementById('loading');
+  note.style.display = '';
+  note.textContent = noGL ? 'This browser can\'t draw 3D graphics (WebGL 2 is off or missing). Try another browser, or turn on hardware acceleration.'
+    : 'Something went wrong while building the city. Reload the page to try again.';
+});
 
 // Offline caching for the browser version (the desktop and Android apps already ship the files).
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !window.Capacitor && location.hostname !== 'localhost') {

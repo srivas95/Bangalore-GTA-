@@ -2,7 +2,7 @@
 // (and jaywalk), chai-stall regulars, cows, and how people react when you hit them.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createHuman, animateWalk, poseIdle, poseDown, poseWait, posePunch, poseFight, poseHandsUp, poseStagger, poseHail } from './human.js';
+import { createHuman, disposeHuman, animateWalk, poseIdle, poseDown, poseWait, posePunch, poseFight, poseHandsUp, poseStagger, poseHail } from './human.js';
 import { MeshBuilder, BuilderSet } from '../world/meshBuilder.js';
 import { put } from '../world/landmarks.js';
 import { mulberry32 } from '../world/textures.js';
@@ -93,7 +93,7 @@ export class StreetLife {
   freePed(p, index) {
     this.scene.remove(p.h.group);
     if (this.pool.length < 80 && !p.temp) this.pool.push(p.h);
-    else { p.h.torso.geometry.dispose(); p.h.torso.skeleton.dispose(); } // pool full: free its GPU buffers
+    else disposeHuman(p.h); // pool full: free its GPU buffers
     if (index >= 0) this.peds.splice(index, 1);
   }
 
@@ -261,6 +261,7 @@ export class StreetLife {
   // Crowd/stall people become ordinary walkers once disturbed.
   detach(q) {
     if (q.group) q.group.peds = q.group.peds.filter((x) => x !== q);
+    if (q.kind === 'stall') q.group.cool = true; // no new customers until you've been away
     q.kind = 'walker';
     q.L = this.nearestLoop(q.x, q.z);
     q.t = nearestT(q.L, q.x, q.z);
@@ -356,12 +357,17 @@ export class StreetLife {
           p.h.group.rotation.y = s.spread ? (s.face ?? 0) + rand(-0.8, 0.8) : Math.atan2(s.x - p.x, s.z - p.z);
           s.peds.push(p);
         }
-      } else if (!near && s.peds.length) {
+      } else if (!near && (s.peds.length || s.cool)) {
+        s.cool = false;
         for (const p of s.peds) { const i = this.peds.indexOf(p); if (i >= 0) this.freePed(p, i); }
         s.peds = [];
       }
     }
     if (this.cows.length < this.cowTarget && rng() < dt) this.spawnCow(focus);
+    // Only moving vehicles can run anyone over (most of the ones in town are parked).
+    const moving = this._moving || (this._moving = []);
+    moving.length = 0;
+    for (const v of vehicles) if (v.speed >= 3) moving.push(v);
 
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const p = this.peds[i];
@@ -372,7 +378,7 @@ export class StreetLife {
       p.h.group.visible = vis;
       if (!vis && p.state === 'walk') { p.t += p.dir * p.speed * dt; continue; }
 
-      if (p.state !== 'down') this.checkVehicleHits(p, vehicles, world);
+      if (p.state !== 'down') this.checkVehicleHits(p, moving, world);
 
       switch (p.state) {
         case 'walk': {
@@ -499,9 +505,9 @@ export class StreetLife {
     }
   }
 
+  // vehicles: the ones going 3 m/s or more.
   checkVehicleHits(p, vehicles, world) {
     for (const v of vehicles) {
-      if (v.speed < 3) continue;
       const dx = p.x - v.x, dz = p.z - v.z;
       if (dx * dx + dz * dz > 64 || Math.abs(p.y - v.y) > 2) continue;
       for (const c of v.circles(this._c || (this._c = []))) {
@@ -538,7 +544,12 @@ export class StreetLife {
     const { focus, audio } = world;
     for (let i = this.cows.length - 1; i >= 0; i--) {
       const c = this.cows[i];
-      if (Math.hypot(c.x - focus.x, c.z - focus.z) > 380) { this.scene.remove(c.group); this.cows.splice(i, 1); continue; }
+      if (Math.hypot(c.x - focus.x, c.z - focus.z) > 380) {
+        this.scene.remove(c.group);
+        c.group.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+        this.cows.splice(i, 1);
+        continue;
+      }
       c.timer -= dt;
       if (c.timer <= 0) {
         c.moving = !c.moving && rng() < 0.5;
@@ -618,6 +629,6 @@ function makeCow() {
   const g = new THREE.Group();
   g.add(body, head);
   g.userData.head = head;
-  g.userData.blob = { w: 1.3, l: 2.6 };
+  g.userData.blob = { w: 1.3, l: 2.6, casts: true };
   return g;
 }

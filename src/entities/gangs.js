@@ -1,7 +1,7 @@
 // Armed hostiles: rowdy-sheeters with machetes and chains, and the odd one with a katta.
 // Missions spawn them as targets and crews; a few loiter around markets at night and only
 // turn on you when provoked.
-import { createHuman, animateWalk, poseIdle, poseFight, posePunch, poseLathi, poseSwing, poseAim, poseDown, poseStagger } from './human.js';
+import { createHuman, disposeHuman, animateWalk, poseIdle, poseFight, posePunch, poseLathi, poseSwing, poseAim, poseDown, poseStagger } from './human.js';
 import { WEAPONS, equip, npcFire } from '../systems/weapons.js';
 import { LINES } from '../config.js';
 
@@ -41,6 +41,7 @@ export class Gangs {
     const i = this.members.indexOf(m);
     if (i >= 0) this.members.splice(i, 1);
     this.scene.remove(m.h.group);
+    disposeHuman(m.h);
   }
 
   alive(crew) { return this.members.filter((m) => !m.dead && (!crew || m.crew === crew)); }

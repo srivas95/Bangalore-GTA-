@@ -1,7 +1,7 @@
 // The player: walking, running, jumping, punching, kicking, swimming through floods,
 // and getting in and out of any vehicle.
 import * as THREE from 'three';
-import { createHuman, animateWalk, poseIdle, poseSit, posePunch, poseKick, poseDown, poseLathi, poseSwing, poseAim, poseFight, poseEnterCar, poseMount } from './human.js';
+import { createHuman, disposeHuman, animateWalk, poseIdle, poseSit, posePunch, poseKick, poseDown, poseLathi, poseSwing, poseAim, poseFight, poseEnterCar, poseMount } from './human.js';
 import { LINES } from '../config.js';
 import { WEAPONS, WEAPON_ORDER, equip, muzzle, raycast } from '../systems/weapons.js';
 
@@ -58,6 +58,7 @@ export class Player {
     h.group.visible = old.group.visible;
     const parent = old.group.parent;
     if (parent) { parent.add(h.group); parent.remove(old.group); }
+    disposeHuman(old);
     this.human = h;
     if (this.vehicle) poseSit(h);
     if (this.weapon) this.select(this.weapon);
@@ -328,6 +329,7 @@ export class Player {
     const consider = (o) => { const d = Math.hypot(o.x - this.x, o.z - this.z); if (d < bd) { bd = d; best = o; } };
     for (const p of world.streetLife.peds) if (p.state !== 'down' && p.h.group.visible) consider(p);
     for (const c of world.police?.cops || []) if (c.state !== 'down') consider(c);
+    for (const m of world.gangs?.members || []) if (!m.dead) consider(m);
     return best;
   }
 
@@ -503,6 +505,7 @@ export class Player {
 
   finishEnter(v, world) {
     this.vehicle = v;
+    this.knock = 0; // (a blast while climbing in: it only wears off on foot, and until it does there's no getting out)
     v.driver = 'player';
     this.seat(v);
     world.audio?.door(this.doorless(v) ? 'mount' : 'close');
@@ -552,6 +555,7 @@ export class Player {
     this.scene.add(this.human.group);
     this.human.group.visible = true;
     this.human.group.rotation.set(0, 0, 0);
+    if (this.human.weaponMesh) this.human.weaponMesh.visible = true; // (hidden while getting into something)
     this.x = x; this.z = z; this.y = 0.15; this.vy = 0;
     this.health = 100; this.dead = false; this.knock = 0; this.attack = null; this.kx = this.kz = 0;
     this.transition = null;

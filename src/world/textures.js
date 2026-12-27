@@ -798,3 +798,41 @@ export function leafAtlas(size = 256) {
   t.premultiplyAlpha = false;
   return t;
 }
+
+// The atlas for the Blender trees (tools/models/build_trees.py, public/models/trees.glb), twice as
+// wide as it is tall: the four leaf clusters of leafAtlas in the left half, a palm frond (base at the
+// top) in the next quarter and opaque bark in the last, so a whole tree, wood and leaves, is drawn
+// with one material.
+export function treeAtlas(size = 256) {
+  const [c, ctx] = canvas(size * 2, size);
+  ctx.clearRect(0, 0, size * 2, size);
+  ctx.drawImage(leafAtlas(size).image, 0, 0);
+  const r = mulberry32(5151), R = (a, b) => a + (b - a) * r();
+  const k = size / 256;
+  // Frond: a rib with leaflets swept towards the tip, widest a third of the way along.
+  const fx = 320 * k;
+  for (let n = 0; n < 70; n++) {
+    const t = n / 70, y = (6 + t * 244) * k, w = 58 * Math.sin(Math.PI * (0.12 + 0.88 * t)) ** 0.7 * k;
+    for (const side of [-1, 1]) {
+      ctx.strokeStyle = `hsl(${R(70, 95)}, ${R(10, 25)}%, ${R(62, 92)}%)`;
+      ctx.lineWidth = R(2.2, 3.4) * k;
+      ctx.beginPath();
+      ctx.moveTo(fx, y);
+      ctx.quadraticCurveTo(fx + side * w * 0.5, y + 4 * k, fx + side * w * R(0.85, 1), y + R(12, 20) * k);
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = 'hsl(60, 25%, 55%)';
+  ctx.fillRect(fx - 2 * k, 4 * k, 4 * k, 248 * k);
+  // Bark: light grey with vertical streaks, coloured by each species' vertex colour.
+  ctx.fillStyle = '#d6d2ca';
+  ctx.fillRect(384 * k, 0, 128 * k, size);
+  for (let n = 0; n < 160; n++) {
+    const v = Math.round(R(150, 245));
+    ctx.fillStyle = `rgba(${v},${v - 4},${v - 10},${R(0.25, 0.6)})`;
+    ctx.fillRect(R(384, 510) * k, R(-20, 250) * k, R(1, 4) * k, R(10, 60) * k);
+  }
+  const t = toTexture(c, { repeat: false, aniso: 4 });
+  t.premultiplyAlpha = false;
+  return t;
+}
