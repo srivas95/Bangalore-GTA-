@@ -97,6 +97,22 @@ def shot_asset(key, x, kbps, **meta):
     bank[key] = dict(file=f'audio/{key}.mp3', **meta)
     return size
 
+def hold_points(x, a, b):
+    """Loop points for a held horn, near [a, b] (seconds): where the wave after the end best matches
+    the wave after the start, so it doesn't click each time round."""
+    m = x if x.ndim == 1 else x.mean(axis=1)
+    w, best = int(0.012 * SR), (9, a, b)
+    end = min(int(b * SR), len(m) - w)
+    for s in range(int(a * SR), int((a + 0.06) * SR), 40):
+        ref, lo = m[s - w:s + w], max(s + int(0.25 * SR), int((b - 0.12) * SR))
+        if lo >= end: break
+        seg = m[lo - w:end + w]
+        power = np.convolve(seg ** 2, np.ones(2 * w), 'valid') + (ref ** 2).sum()
+        miss = (power - 2 * np.correlate(seg, ref, 'valid')) / power
+        i = int(miss.argmin())
+        if miss[i] < best[0]: best = (miss[i], s / SR, (lo + i) / SR)
+    return [round(best[1], 5), round(best[2], 5)]
+
 total = 0
 report = []
 
@@ -142,8 +158,8 @@ for key, src, L in [('rain_light', 'rain_loop', 30.0), ('rain_heavy', 'rain_hard
     total += loop_asset(key, lp, 96)
     report.append(f'{key}: {len(lp)/SR:.2f}s match={corr:.2f}')
 
-# ---- Siren (loops of whole wail cycles) ----
-for key, src, a, b in [('siren_near', 'siren_close', 1.40, 7.45), ('siren_far', 'siren_far', 3.95, 9.30)]:
+# ---- Siren (loops of whole wail cycles; the near one stops for 0.6 s after two of them) ----
+for key, src, a, b in [('siren_near', 'siren_close', 1.40, 5.50), ('siren_far', 'siren_far', 3.95, 9.30)]:
     x = cut(src, a, b - a + 0.3)
     lp, corr = seamless(x, b - a, 0.03)
     lp *= 10 ** ((-16 - rms_db(lp)) / 20)
@@ -174,7 +190,8 @@ for key, (src, t, dur, lo, hi) in HORNS.items():
     x *= 10 ** ((-1 - peak_db(x)) / 20)
     n = len(x) / SR
     # Sustain: the steadiest stretch in the middle.
-    sus = [round(min(0.12, n * 0.3), 3), round(n - max(0.1, n * 0.2), 3)]
+    # (The air horn swells up and dies away: hold its loudest part. audio.js starts it there too.)
+    sus = hold_points(x, *((1.2, 1.95) if key == 'horn_air' else (min(0.12, n * 0.3), n - max(0.1, n * 0.2))))
     pitch = f0(x[int(sus[0] * SR):int(sus[1] * SR)], lo, hi)
     total += shot_asset(key, x, 80, sustain=sus, f0=round(pitch, 1))
     report.append(f'{key}: {n:.2f}s f0={pitch:.1f} sustain={sus}')

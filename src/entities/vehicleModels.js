@@ -40,8 +40,8 @@ export const VEHICLE_TYPES = {
   cityBus: { label: 'Private Bus', length: 8.6, width: 2.6, wheelbase: 4.6, maxSpeed: 22, accel: 2.6, brake: 8, reverse: 3, steer: 0.55, grip: 7, mass: 8000, cam: 13, horn: 'bus', engine: 'bus', stall: 1.1 },
   fireTruck: { label: 'Fire Engine', length: 7.0, width: 2.5, wheelbase: 4.0, maxSpeed: 25, accel: 2.8, brake: 8, reverse: 3, steer: 0.5, grip: 7.5, mass: 9000, cam: 12, horn: 'air', engine: 'bus', stall: 1.1, siren: true },
   policeVan: { label: 'Police Van', length: 4.1, width: 2.0, wheelbase: 2.6, maxSpeed: 38, accel: 6, brake: 13, reverse: 5, steer: 0.52, grip: 8.5, mass: 2100, cam: 7.5, horn: 'police', engine: 'car', stall: 0.7, siren: true },
-  evMini: { label: 'Electric Microcar', length: 2.9, width: 1.6, wheelbase: 2.0, maxSpeed: 28, accel: 7, brake: 13, reverse: 5, steer: 0.6, grip: 8.8, mass: 900, cam: 6, horn: 'carHi', engine: 'car', stall: 0.45 },
-  evCar: { label: 'Electric Car', length: 4.1, width: 2.0, wheelbase: 2.6, maxSpeed: 42, accel: 8.5, brake: 14, reverse: 6, steer: 0.54, grip: 9, mass: 1500, cam: 7, horn: 'carHi', engine: 'car', stall: 0.5 },
+  evMini: { label: 'Electric Microcar', length: 2.9, width: 1.6, wheelbase: 2.0, maxSpeed: 28, accel: 7, brake: 13, reverse: 5, steer: 0.6, grip: 8.8, mass: 900, cam: 6, horn: 'carHi', engine: 'ev', stall: 0.45 },
+  evCar: { label: 'Electric Car', length: 4.1, width: 2.0, wheelbase: 2.6, maxSpeed: 42, accel: 8.5, brake: 14, reverse: 6, steer: 0.54, grip: 9, mass: 1500, cam: 7, horn: 'carHi', engine: 'ev', stall: 0.5 },
   garbage: { label: 'BBMP Garbage Truck', length: 6.2, width: 2.2, wheelbase: 3.4, maxSpeed: 17, accel: 2.4, brake: 8, reverse: 3, steer: 0.55, grip: 7.5, mass: 7500, cam: 11, horn: 'lorry', engine: 'bus', stall: 1.0 },
 };
 
@@ -398,7 +398,7 @@ function buildEScooter(r, opts) {
   const key = E_SCOOTERS[opts.model] ? opts.model : pick(['ola', 'ola', 'ather', 'iqube'], r);
   const e = E_SCOOTERS[key];
   // Instant electric torque, and a polite beep.
-  const spec = { ...VEHICLE_TYPES.scooter, label: e.label, maxSpeed: 25, accel: 7.6, horn: 'scooterHi' };
+  const spec = { ...VEHICLE_TYPES.scooter, label: e.label, maxSpeed: 25, accel: 7.6, horn: 'scooterHi', engine: 'ev' };
   const v = new VB();
   const colour = opts.color ?? pick(e.colours, r);
   const trim = key === 'ather' ? 0x2a2c2e : 0x161616;

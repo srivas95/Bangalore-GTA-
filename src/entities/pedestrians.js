@@ -169,16 +169,16 @@ export class StreetLife {
     p.vy = 2.5 + Math.min(8, Math.hypot(vx, vz) * 0.15);
     p.timer = 4.5;
     p.health = Math.max(p.health, 40);
-    audio?.thud(0.6);
+    audio?.thud(0.6, p.x, p.z);
   }
 
-  // Killed: down for good.
-  kill(p, vx, vz, audio) {
+  // Killed: down for good. struck: by a vehicle or a blast (a shot or a blade makes its own noise).
+  kill(p, vx, vz, audio, struck = true) {
     if (p.dead) return;
     audio?.death(p.h.female, p.x, p.z);
     if (p.kind === 'crowd' || p.kind === 'stall') this.detach(p);
     p.state = 'walk'; // so knock() takes effect
-    this.knock(p, vx, vz, audio);
+    this.knock(p, vx, vz, struck ? audio : null);
     p.dead = true; p.deadT = 0; p.health = 0;
   }
 
@@ -200,10 +200,10 @@ export class StreetLife {
   hit(p, dmg, dirX, dirZ, world, kick, lethal = false) {
     if (p.dead) return;
     p.health -= dmg;
-    world.audio?.punch(kick);
+    world.audio?.punch(kick, p.x, p.z);
     world.audio?.grunt(p.h.female, p.x, p.z);
     if (lethal && p.health <= 0) {
-      this.kill(p, dirX * 5, dirZ * 5, world.audio);
+      this.kill(p, dirX * 5, dirZ * 5, world.audio, false);
       this.panic(p.x, p.z, 30);
       return;
     }

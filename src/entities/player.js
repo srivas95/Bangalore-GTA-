@@ -247,7 +247,7 @@ export class Player {
     const f = input.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']);
     const s = input.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']);
     const depth = world.waterDepth(this.x, this.z, this.y);
-    const swimming = depth > 1.3;
+    const swimming = this.swimming = depth > 1.3;
     const running = input.down('ShiftLeft', 'ShiftRight') && depth < 0.5;
     const dx = -Math.sin(camYaw), dz = -Math.cos(camYaw);
     const rx = -dz, rz = dx;
@@ -429,9 +429,10 @@ export class Player {
       if (v.type !== 'bus' && v.type !== 'schoolBus' && v.type !== 'ksrtc' && v.type !== 'cityBus') {
         const opts = v.rider ? { outfit: v.rider.outfit, female: v.rider.female } : {};
         v.removeRider();
-        world.streetLife.spawnFleeing(v.x - Math.cos(v.heading) * 1.5, v.z + Math.sin(v.heading) * 1.5, this.x, this.z, opts);
+        const p = world.streetLife.spawnFleeing(v.x - Math.cos(v.heading) * 1.5, v.z + Math.sin(v.heading) * 1.5, this.x, this.z, opts);
         world.hud.say(`"${LINES.carjacked[Math.floor(Math.random() * LINES.carjacked.length)]}"`, 3);
-        world.audio?.voice(Math.random() < 0.5 ? 'vo_hi_chor' : 'vo_kn_nanage_sahaya_madi', { x: v.x, z: v.z, gender: opts.female ? 'f' : 'm' });
+        const at = { x: v.x, z: v.z, gender: p.h.female ? 'f' : 'm' };
+        if (Math.random() < 0.5 || !world.audio?.voice('vo_hi_chor', at)) world.audio?.voice('vo_kn_nanage_sahaya_madi', at); // ("Chor!" is only recorded by a woman)
       } else world.hud.say('Conductor: "Ticket ticket! ...oh. You\'re DRIVING it?"', 3);
       world.crime?.(v.spec.police ? 'Stealing a Hoysala' : 'Vehicle theft', v.x, v.z, v.spec.police ? 2 : 1);
     }

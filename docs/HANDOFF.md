@@ -6,8 +6,8 @@ conversations. Start by reading it, then `README.md` (what the game has) and `do
 ## 1. Where things stand
 
 - **Repo:** `srivas95/Bangalore-GTA-`. **Working branch:** `claude/clever-carson-z0m3zn` (all work
-  below up to history item 6 is there; nothing is merged into `main` yet). Items 7 and 8 are on
-  `claude/wonderful-sagan-9jmtgh`, open as PR #1 into it.
+  below up to history item 8 is there; nothing is merged into `main` yet). Items 7 and 8 are on
+  `claude/wonderful-sagan-9jmtgh`, merged by PR #1; item 9 is on that branch.
 - **Version:** 0.11.0 (`package.json`, `apps/desktop`, `apps/mobile`, Android `versionCode 13`,
   service-worker cache `namma-bengaluru-v9` in `public/sw.js`). Bump all of these together.
 - **CI:** `.github/workflows/build-apps.yml` ("Build apps") builds the web bundle, a Windows exe
@@ -118,6 +118,8 @@ settings) selects the phone detail level.
   `human.group`, not from the detailed mesh, so what's in their hands shows at every level. A new
   skinned vehicle must go through `skipSkinnedWhenHidden`. Something that moves but should cast into
   the cached sun shadow (the cows) needs `userData.blob.casts`.
+- **Sounds in the world** need a position: `audio.thud/crunch/punch(strength, x, z)`; without one they
+  play at full volume wherever the player is. `world.vehicles` already holds everything in `world.dynamic`.
 - **Pausing:** `input.paused` must follow the pause state, or keys pressed meanwhile act on resume.
 - **Pack vehicles** have `model.pack` set and no `model.color` (garage resprays skip them). A new
   pack vehicle needs a `PACK_TYPES` entry; a pack-only type needs a procedural fallback in
@@ -254,6 +256,21 @@ settings) selects the phone detail level.
    weapons vanished beyond 14 m; police cars and constables leaked GPU memory; trains hit you on
    the platform or a flyover above; closing the page while loading counted as a crash.
 
+9. **Sound audit (done, same branch):** "Run a sound audit across the game. Fix any bugs you find."
+   Each fault below was reproduced on the old build by `sound-check.mjs` and passes on the new one.
+   Crashes, knocks and bullet hits had no position, so one 200 m away was as loud as one beside you.
+   Police and parked-then-driven vehicles were counted twice (half the engine voices, and never
+   under throttle). The radio played on after dying at the wheel; a held horn blared on after dying,
+   in the garage menu, or for good if its recording loaded meanwhile. The sports bike's horn was
+   silent when held; air and lorry horns started in the quiet part of their recordings (`from` in
+   `HORNS`); held horns clicked at the loop; the near siren had a 0.6 s hole. Missing files were
+   asked for every frame (now every 30 s). Sound didn't return after a phone call on iOS
+   ("interrupted"; simulated only). Motorbikes only started up the first time you got on; parked cars
+   started before you got in; electric vehicles had petrol engines (now a synthesised motor, class
+   `ev`). Women spoke with a man's voice and the reverse; shot people sounded like a car crash;
+   swimming made footsteps; the first bus past made no whoosh. All 261 recordings were measured:
+   none missing, silent or clipped. Nobody has listened to the result on real speakers yet.
+
 ## 7. Testing (headless)
 
 The game is tested in headless Chromium with software WebGL (SwiftShader), driven through
@@ -275,6 +292,7 @@ The game is tested in headless Chromium with software WebGL (SwiftShader), drive
 | `handling-bench.mjs` | Node: physics bench (turning radius and g, 0–100, braking, handbrake, slalom) per type: `node tools/headless/handling-bench.mjs "" hatch sedan suv` |
 | `traffic.mjs` | Rush-hour minute at two spots (`SPOTS=0,40`): overlaps, deep overlaps, crashes, average speed, jammed vehicles and why. Traffic's random numbers are seeded, so runs at one spot replay similar jams: compare builds over many spots. Now and then two vehicles overlap deeply 130-140 m away, in old builds too |
 | `smoke.mjs` | Plays a bit of everything (vehicles, weapons, police, garages, metro, rides, story, settings, reload, a soak) and fails on exceptions, NaN positions and leaks. `GAME_URL`, `QS`, `TOUCH=1`, `BLOCK=1` (no models load), `ONLY=police,story`: split it, a full run takes over 15 minutes here |
+| `sound-check.mjs` | Situations that have sounded wrong before: distance, engines, radio, horns, siren, voices, missing files, and the level of the final mix (`GAME_URL`, `ONLY=horn,siren`; about 5 minutes for all, or split it) |
 | `bus-ride.mjs`, `auto-hail.mjs` | Take a BMTC bus; wave down autos at several roadsides and ride |
 | `police-nav.mjs` | 8 Hoysalas route to a standing player; compares against the old physics in `oldstep.json` |
 | `views.mjs` | Screenshots from fixed lat/lon camera positions (`VIEWS=kbs_aerial,cubbon_aerial,...`) |
