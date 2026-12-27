@@ -625,7 +625,7 @@ export class Traffic {
     Bv.takeDamage(damageFromSpeed(closing * share(Bv.mass, A.mass) * 0.75), cx, cz, world);
     const near = Math.max(0, 1 - Math.hypot(cx - world.focus.x, cz - world.focus.z) / 140);
     if (near > 0) {
-      world.audio?.crunch?.(Math.min(1, closing / 18) * near);
+      world.audio?.crunch?.(Math.min(1, closing / 18), cx, cz);
       if (closing > 6) world.particles?.burst?.('spark', cx, 0.7, cz, Math.min(14, Math.round(closing)), 4, 0.8);
     }
     for (const [x, other, sgn, dv] of [[a, b, 1, j * ia], [b, a, -1, j * ib]]) {

@@ -194,7 +194,7 @@ shot_asset('start_moto', norm_peak(fade(highpass(cut('cb500_burnout', 0.0, 2.4),
 for key, src, t, dur in [('horn_moto', 'horn_cb500', 0.0, 1.2), ('horn_moto2', 'horn_zx10r', 0.0, 0.38)]:
     x = norm_peak(fade(highpass(cut(src, t, dur), 60), 0.004, 0.05))
     n = len(x) / SR
-    sus = [round(min(0.08, n * 0.25), 3), round(n - max(0.06, n * 0.2), 3)]
+    sus = [round(min(0.08, n * 0.25), 3), round(n - max(0.06, n * 0.2), 3)] # (horn_moto's in the bank were then moved a little by hold_points() in build_sounds.py)
     pitch = autocorr_f0(x[int(sus[0] * SR):int(sus[1] * SR), 0], 150, 900)
     shot_asset(key, x, 80, sustain=sus, f0=round(pitch, 1))
     report.append(f'{key}: {n:.2f}s f0={pitch:.0f} sustain={sus}')

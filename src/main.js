@@ -345,7 +345,7 @@ async function init() {
     a.takeDamage(damageFromSpeed(speed * Math.min(1.6, share(a.mass, b.mass)) * 0.75) * k(a), cx, cz, world);
     b.takeDamage(damageFromSpeed(speed * Math.min(1.6, share(b.mass, a.mass)) * 0.75) * k(b), cx, cz, world);
     if (speed > 6) particles.burst('spark', cx, 0.7, cz, Math.min(14, Math.round(speed)), 4, 0.8);
-    if (speed > 4) audio.crunch?.(Math.min(1, speed / 18));
+    if (speed > 4) audio.crunch?.(Math.min(1, speed / 18), cx, cz);
     dropDead(b);
   };
   world.explode = (x, y, z, src) => {
@@ -398,7 +398,7 @@ async function init() {
       v.takeDamage(w.dmg * 0.2, hit.x, hit.z, world);
       dropDead(v);
       particles.burst('spark', hit.x, hit.y, hit.z, 6, 3, 0.6);
-      audio.crunch(0.15);
+      audio.crunch(0.15, hit.x, hit.z);
       if (v === player.vehicle && Math.random() < 0.35) player.damage(w.dmg * 0.2, shooter?.x, shooter?.z, world);
       if (byPlayer && v.driver === 'police') world.crime('Shooting at the police', v.x, v.z, 3);
     } else if (hit.kind === 'wall') particles.burst('spark', hit.x, hit.y, hit.z, 5, 2.5, 0.6);
@@ -599,6 +599,8 @@ async function init() {
   };
   const pause = () => { paused = input.paused = true; input.endFrame(); audio.suspend(); hud.toggleHelp(true); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else if (!paused) audio.start(); });
+  // Browsers may want a touch or a key before sound comes back after an interruption (a phone call).
+  for (const ev of ['touchend', 'click', 'keydown']) addEventListener(ev, () => { if (!paused) audio.start(); });
   touch.onPause = pause;
   startBtn.addEventListener('click', resume);
   renderer.domElement.addEventListener('click', () => { if (!paused && !touch.enabled) input.lock(); });
@@ -683,12 +685,9 @@ async function init() {
       garages.update(dt, input);
     } else {
       garages.update(dt, input);
-      const wasIn = player.vehicle;
       player.update(dt, input, rig.yaw, world);
       if (player.vehicle && !free.includes(player.vehicle)) free.push(player.vehicle);
       if (player.vehicle) player.vehicle.temp = false; // yours now: not a wreck to be tidied away
-      if (player.vehicle !== wasIn) audio.radio(!!player.vehicle && radioOn);
-      if (player.vehicle) audio.radio(radioOn);
       // Waving down an auto or waiting for a bus: you can still walk about.
       if (rides.active) rideCam = rides.update(dt, input, world);
     }
@@ -768,6 +767,9 @@ async function init() {
     if (!rides.active) rides.banner.classList.remove('show');
     if (!metroRide.active) metroRide.banner.classList.remove('show');
     audio.engine(player.vehicle, dt);
+    // However you left the vehicle: dying at the wheel too.
+    audio.radio(!!player.vehicle && radioOn);
+    if (player.dead || garages.menu) audio.hornHold(null, false); // (nobody's driving to let go of it)
     audio.update?.(dt, { world, camera, env, player, metro: metroRide.state });
     const markers = missions.markers.concat(story.markers, autoDuty.mapMarkers, player.vehicle || rides.active ? [] : rides.mapMarkers(player.x, player.z));
     for (const u of police.units) markers.push({ x: u.v.x, z: u.v.z, color: Math.floor(elapsed * 4) % 2 ? '#e02020' : '#2050ff', small: true });
@@ -888,7 +890,7 @@ function resolveVehicleContacts(dynamic, traffic, world, player, free) {
             if (a.driver === 'player' && b.driver === 'police' && -vn > 5) world.crime('Ramming a Hoysala', a.x, a.z, 1);
           }
           if (-vn > 2) world.onVehicleImpact?.(a, b, -vn, cx, cz);
-          if (-vn > 3) { world.audio.thud(Math.min(1, -vn / 15)); if (a.driver === 'player' || b.driver === 'player') world.shake(Math.min(0.5, dvA / 20)); }
+          if (-vn > 3) { world.audio.thud(Math.min(1, -vn / 15), cx, cz); if (a.driver === 'player' || b.driver === 'player') world.shake(Math.min(0.5, dvA / 20)); }
           a.circles(_ca); b.circles(_cb);
         }
       }

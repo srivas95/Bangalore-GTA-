@@ -297,7 +297,7 @@ export class Garages {
       const its = this.items();
       if (input.hit('KeyW', 'ArrowUp')) { this.sel = (this.sel - 1 + its.length) % its.length; this.render(); }
       if (input.hit('KeyS', 'ArrowDown')) { this.sel = (this.sel + 1) % its.length; this.render(); }
-      if (input.hit('KeyQ', 'Backspace', 'Escape')) { if (this.page !== 'main') { this.page = 'main'; this.sel = 0; this.render(); } else this.close(); return; }
+      if (input.hit('KeyQ', 'Backspace', 'Escape')) { if (this.page !== 'main') { this.page = 'main'; this.sel = 0; this.render(); } else { this.close(); input.keys.delete('KeyQ'); } return; }
       if (input.hit('KeyE', 'Enter') || this.tap) {
         this.tap = false;
         const it = its[this.sel];
